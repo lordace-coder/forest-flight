@@ -1,6 +1,6 @@
 # Forest Flight
 
-You hatch as a baby sparrow in a forest nest. Watch your mother leave the nest, search a clearing, and bring back worms. Forage on foot if she is taken by a predator. After three meals, fly through the practice rings and lose the hawk in the ferns. Find the riverbloom and accept its offer to unlock a second life as a kingfisher chick. Hunt two fish in the river to grow into an adult.
+You hatch as a baby sparrow in a forest nest. Watch your mother leave the nest, search a clearing, and bring back worms. Forage on foot if she is taken by a predator. After three meals, fly through the practice rings and lose the hawk in the ferns. Find the riverbloom and accept its offer to unlock the kingfisher. At the riverside egg, pick a species for your next life. As a kingfisher, hunt two fish in the river to grow into an adult.
 
 Open `Forest Flight - Wildwood.exe` to play on Windows. On Android, sideload the APK from a GitHub Actions preview artifact or a signed GitHub release when available. To edit the game, import `project.godot` in Godot 4 and run the project with F5. The birds and world are built from 3D geometry in Godot.
 
@@ -49,7 +49,7 @@ Choose the bird’s sex before hatching. An adult can use F to call for a mate o
 
 Bring food to the nest and feed the chicks with J. After two meals a chick takes short practice flights. After three meals it starts looking for food on its own. Once a chick can fly, return to its nest to choose a new generation. Select any unlocked species, including one you played before, and choose the hatchling’s sex. Each new generation needs two meals to grow before it can start a family.
 
-Open the map with M to find blossoms. Inspect one with E and accept its offer to unlock a species for future generations. Walking or flying past a blossom leaves your current species unchanged.
+Open the map with M to find blossoms. Inspect one with E and accept its offer to unlock a species for future generations. Make your selection at the next hatch.
 
 ## Water and exploration
 
