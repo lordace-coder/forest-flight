@@ -388,7 +388,12 @@ func draw_world_map() -> void:
 		var point := map_projection(marker.position)
 		draw_bloom_marker(point, marker.unlocked, 8.0)
 		var label: String = marker.kind.capitalize()
-		words(label, point + Vector2(0, -13), 14, PALE if marker.unlocked else IVORY, true)
+		var from_center := point.x - WORLD_MAP_RECT.get_center().x
+		var centered := absf(from_center) < 17.0
+		var label_offset := Vector2(clampf(from_center * 0.31, -18.0, 18.0), -39.0 if centered else -13.0)
+		if centered:
+			line(point - Vector2(0, 10.0), point + label_offset + Vector2(0, 4.0), PALE, 1.0)
+		words(label, point + label_offset, 14, PALE if marker.unlocked else IVORY, true)
 	var player := map_projection(game.player.position)
 	draw_circle(player, 5.5, IVORY, true, -1.0, true)
 	draw_circle(player, 8.0, Color("342d1f"), false, 2.0, true)

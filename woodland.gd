@@ -21,6 +21,8 @@ var perches: Array[Vector3] = []
 var terrain: Node3D
 var night := false
 var sun: DirectionalLight3D
+var sun_disc: MeshInstance3D
+var sun_direction := Vector3(0.0, 0.8, -0.6)
 var sky_environment: Environment
 var sky_material: ProceduralSkyMaterial
 var sky_clock := 0.0
@@ -67,8 +69,7 @@ func make_sky() -> void:
 	env.sky = Sky.new()
 	sky_environment = env
 	sky_material = ProceduralSkyMaterial.new()
-	sky_material.sun_angle_max = 1.6
-	sky_material.sun_curve = 0.22
+	sky_material.sun_angle_max = 0.0
 	sky_material.sky_top_color = Color("4f91bd")
 	sky_material.sky_horizon_color = Color("e4efd6")
 	sky_material.ground_horizon_color = Color("c7dfb4")
@@ -88,13 +89,26 @@ func make_sky() -> void:
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 110
 	add_child(sun)
+	var sphere := SphereMesh.new()
+	sphere.radius = 6.0
+	sphere.height = 12.0
+	sun_disc = MeshInstance3D.new()
+	sun_disc.mesh = sphere
+	sun_disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var surface := StandardMaterial3D.new()
+	surface.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	surface.disable_fog = true
+	surface.albedo_color = Color("ffe5a0")
+	sun_disc.material_override = surface
+	add_child(sun_disc)
 	for i in range(28):
 		var spot := Vector3(rng.randf_range(-265, 265), rng.randf_range(37, 58), rng.randf_range(-305, 65))
 		for l in range(3):
 			var cloud := Model.ellipsoid(self, spot + Vector3(l * 9, sin(l) * 1.6, 0), Vector3(19 + l * 5, 4.5 + l * 0.8, 8.5), Color("f5f4df"))
 			cloud.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-func update_daylight(time: float, delta: float) -> void:
+func update_daylight(time: float, delta: float, viewpoint := Vector3.ZERO) -> void:
+	sun_disc.position = viewpoint + sun_direction * 380.0
 	sky_clock -= delta
 	if sky_clock > 0.0:
 		return
@@ -104,8 +118,10 @@ func update_daylight(time: float, delta: float) -> void:
 	night = height < -0.10
 	var daylight := smoothstep(-0.20, 0.32, height)
 	var twilight := (1.0 - smoothstep(0.0, 0.45, absf(height))) * 0.74
-	var direction := Vector3(cos(orbit) * 0.87, height, -0.49).normalized()
-	sun.look_at(sun.position - direction)
+	sun_direction = Vector3(cos(orbit) * 0.87, height, -0.49).normalized()
+	sun.look_at(sun.position - sun_direction)
+	sun_disc.position = viewpoint + sun_direction * 380.0
+	sun_disc.visible = height > -0.012
 	sun.light_energy = 1.03 * smoothstep(0.0, 0.39, height)
 	sun.light_color = Color("fff2d8").lerp(Color("ffc287"), twilight)
 	sky_material.sky_top_color = Color("152342").lerp(Color("4f91bd"), daylight)

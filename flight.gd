@@ -177,7 +177,7 @@ func make_bird(species: String, at: Vector3, size: float) -> Node3D:
 
 func _physics_process(delta: float) -> void:
 	elapsed += delta
-	world.update_daylight(elapsed, delta)
+	world.update_daylight(elapsed, delta, camera.position)
 	ecology.simulate(delta, elapsed, player if species == "kingfisher" else null)
 	world.terrain.update(player.position)
 	if not started:
