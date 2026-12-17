@@ -16,6 +16,19 @@ const MAP := Vector2(1129, 106)
 const SETTINGS_PATH := "user://controls.cfg"
 const CONTROL_OPTIONS := ["Auto", "Show", "Hide"]
 const RESUME_RECT := Rect2(491, 414, 298, 46)
+const GUIDE_RECT := Rect2(491, 470, 298, 41)
+const DIALOG_CLOSE := Rect2(869, 147, 46, 40)
+const CONFIRM_RECT := Rect2(648, 502, 244, 49)
+const CANCEL_RECT := Rect2(388, 502, 244, 49)
+const WORLD_MAP_RECT := Rect2(401, 204, 478, 337)
+const WORLD_EXTENT := 1920.0
+const BLOOM_INK := Color("ffa9e8")
+const SPECIES_HINTS := {
+	"sparrow": "Quick turns and light wingbeats",
+	"kingfisher": "Dive underwater and find fish",
+	"thrush": "Glide low and turn quickly",
+	"woodpecker": "Grip nearby branches",
+}
 
 enum ControlMode { AUTO, SHOW, HIDE }
 
@@ -28,6 +41,12 @@ var joystick_pointer := -2
 var cached_boxes := {}
 var font := ThemeDB.fallback_font
 var art_scale := Vector2.ONE
+var dialog := ""
+var paused_before_dialog := false
+var selected_species := 0
+var selected_sex := "Female"
+var offered_bloom := ""
+var tutorial_hatch := false
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -57,7 +76,7 @@ func _notification(what: int) -> void:
 		clear_pointers()
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST and is_instance_valid(game):
 		if game.started:
-			pause_game()
+			back()
 		else:
 			get_tree().quit()
 
@@ -69,9 +88,10 @@ func _process(_delta: float) -> void:
 func _input(event: InputEvent) -> void:
 	if not is_instance_valid(game) or not game.started:
 		return
-	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_ESCAPE:
-		pause_game()
-		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		if handle_key(event.physical_keycode):
+			get_viewport().set_input_as_handled()
+			return
 	if event.device == InputEvent.DEVICE_ID_EMULATION:
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
@@ -97,13 +117,22 @@ func pointer(id: int, at: Vector2, pressed: bool) -> void:
 		return
 	if game.respawn_timer > 0:
 		return
+	if not dialog.is_empty():
+		press_dialog(at)
+		return
 	if get_tree().paused:
 		for i in range(CONTROL_OPTIONS.size()):
 			if setting_option(i).has_point(at):
 				set_control_mode(i as ControlMode)
 				return
+		if GUIDE_RECT.has_point(at):
+			open_dialog("controls")
+			return
 		if (shows_touch_controls() and at.distance_to(Vector2(1238, 43)) < 31.0) or RESUME_RECT.has_point(at):
 			pause_game()
+		return
+	if at.distance_to(MAP) <= 87.0:
+		open_dialog("map")
 		return
 	if not shows_touch_controls():
 		return
@@ -150,6 +179,104 @@ func pause_game() -> void:
 	get_tree().paused = not get_tree().paused
 	clear_pointers()
 
+func back() -> void:
+	if dialog.is_empty():
+		pause_game()
+	else:
+		close_dialog()
+
+func handle_key(key: Key) -> bool:
+	if key == KEY_ESCAPE:
+		back()
+		return true
+	if key == KEY_M and dialog in ["", "map"]:
+		if dialog == "map":
+			close_dialog()
+		elif game.respawn_timer <= 0.0:
+			open_dialog("map")
+		return true
+	if key == KEY_F1 and dialog in ["", "controls"]:
+		if dialog == "controls":
+			close_dialog()
+		elif game.respawn_timer <= 0.0:
+			open_dialog("controls")
+		return true
+	if dialog == "generation":
+		match key:
+			KEY_LEFT: selected_species = posmod(selected_species - 1, game.unlocked_species.size())
+			KEY_RIGHT: selected_species = posmod(selected_species + 1, game.unlocked_species.size())
+			KEY_UP, KEY_DOWN: selected_species = posmod(selected_species + 2, game.unlocked_species.size())
+			KEY_TAB: selected_sex = "Male" if selected_sex == "Female" else "Female"
+			KEY_ENTER, KEY_KP_ENTER: confirm_generation()
+		return true
+	if dialog == "bloom" and key in [KEY_ENTER, KEY_KP_ENTER]:
+		confirm_bloom()
+		return true
+	return not dialog.is_empty()
+
+func open_dialog(kind: String) -> void:
+	if dialog.is_empty():
+		paused_before_dialog = get_tree().paused
+	dialog = kind
+	get_tree().paused = true
+	clear_pointers()
+
+func close_dialog() -> void:
+	dialog = ""
+	get_tree().paused = paused_before_dialog
+	clear_pointers()
+
+func open_generations() -> void:
+	if game.unlocked_species.is_empty():
+		return
+	selected_species = maxi(0, game.unlocked_species.find(game.species))
+	selected_sex = game.player_sex
+	tutorial_hatch = false
+	open_dialog("generation")
+
+func open_first_hatch() -> void:
+	open_generations()
+	tutorial_hatch = true
+
+func open_bloom(kind: String) -> void:
+	offered_bloom = kind
+	open_dialog("bloom")
+
+func press_dialog(at: Vector2) -> void:
+	if DIALOG_CLOSE.has_point(at) or (dialog in ["generation", "bloom"] and CANCEL_RECT.has_point(at)):
+		close_dialog()
+		return
+	if dialog == "generation":
+		for i in range(game.unlocked_species.size()):
+			if species_option(i).has_point(at):
+				selected_species = i
+		for i in range(2):
+			if sex_option(i).has_point(at):
+				selected_sex = ["Female", "Male"][i]
+		if CONFIRM_RECT.has_point(at):
+			confirm_generation()
+	elif dialog == "bloom" and CONFIRM_RECT.has_point(at):
+		confirm_bloom()
+
+func confirm_generation() -> void:
+	var choice: String = game.unlocked_species[selected_species]
+	close_dialog()
+	if tutorial_hatch:
+		game.first_hatch_choice(choice, selected_sex)
+	else:
+		game.start_generation(choice, selected_sex)
+
+func confirm_bloom() -> void:
+	var choice := offered_bloom
+	close_dialog()
+	game.accept_bloom(choice)
+
+func species_option(index: int) -> Rect2:
+	return Rect2(388 + (index % 2) * 260, 244 + floori(index / 2.0) * 74, 244, 62)
+
+func sex_option(index: int) -> Rect2:
+	return Rect2(492 + index * 156, 420, 140, 39)
+
 func setting_option(index: int) -> Rect2:
 	return Rect2(491 + index * 102, 350, 94, 38)
 
@@ -160,6 +287,7 @@ func _draw() -> void:
 	draw_status()
 	draw_compass()
 	draw_map()
+	draw_danger_alert()
 	if shows_touch_controls():
 		draw_joystick()
 		for key in BUTTONS:
@@ -168,9 +296,11 @@ func _draw() -> void:
 			disc(center, layout.z, key == "flap", actions.has(key))
 			draw_button_art(key, center)
 	draw_prompt()
-	if get_tree().paused:
+	if not dialog.is_empty():
+		draw_dialog()
+	elif get_tree().paused:
 		draw_rect(Rect2(0, 0, 1280, 720), Color(0.02, 0.07, 0.035, 0.58))
-		panel(Rect2(468, 244, 344, 235), 20)
+		panel(Rect2(468, 244, 344, 286), 20)
 		words("Paused", Vector2(640, 299), 34, IVORY, true)
 		words("On-screen controls", Vector2(640, 335), 17, IVORY, true)
 		for i in range(CONTROL_OPTIONS.size()):
@@ -179,11 +309,98 @@ func _draw() -> void:
 			words(CONTROL_OPTIONS[i], option.get_center() + Vector2(0, 6), 16, IVORY, true)
 		panel(RESUME_RECT, 10)
 		words("Resume", RESUME_RECT.get_center() + Vector2(0, 7), 22, GOLD, true)
+		panel(GUIDE_RECT, 10)
+		words("Controls", GUIDE_RECT.get_center() + Vector2(0, 6), 17, IVORY, true)
 	elif game.respawn_timer > 0.0:
 		draw_rect(Rect2(0, 0, 1280, 720), Color(0.17, 0.07, 0.055, 0.62))
 		panel(Rect2(450, 294, 380, 118), 20, Color("422d26f5"), Color("ca9277"))
 		words("Taken by a %s" % game.last_threat, Vector2(640, 341), 30, IVORY, true)
 		words("Returning to your nest…", Vector2(640, 381), 19, GOLD, true)
+
+func draw_dialog() -> void:
+	draw_rect(Rect2(0, 0, 1280, 720), Color("101b14cf"))
+	panel(Rect2(360, 131, 560, 451), 20, Color("203d2bf7"))
+	panel(DIALOG_CLOSE, 9)
+	words("×", DIALOG_CLOSE.get_center() + Vector2(0, 8), 26, IVORY, true)
+	match dialog:
+		"generation": draw_generation_dialog()
+		"bloom": draw_bloom_dialog()
+		"controls": draw_control_guide()
+		"map": draw_world_map()
+
+func draw_generation_dialog() -> void:
+	words("Choose your hatchling" if tutorial_hatch else "Next generation", Vector2(640, 183), 29, IVORY, true)
+	words("Choose any species you have unlocked.", Vector2(640, 214), 17, PALE, true)
+	for i in range(game.unlocked_species.size()):
+		var kind: String = game.unlocked_species[i]
+		var rect := species_option(i)
+		var active := i == selected_species
+		option_button(rect, kind.capitalize(), active, -6)
+		words(SPECIES_HINTS.get(kind, ""), rect.get_center() + Vector2(0, 17), 13, PALE, true)
+	for i in range(2):
+		var label: String = ["Female", "Male"][i]
+		option_button(sex_option(i), label, selected_sex == label)
+	option_button(CANCEL_RECT, "Stay in this life", false)
+	option_button(CONFIRM_RECT, "Hatch", true)
+
+func draw_bloom_dialog() -> void:
+	words("%s bloom" % offered_bloom.capitalize(), Vector2(640, 201), 30, IVORY, true)
+	star(Vector2(640, 287), 31)
+	words(SPECIES_HINTS.get(offered_bloom, ""), Vector2(640, 372), 21, GOLD, true)
+	words("Accept to unlock this species for a future hatchling.", Vector2(640, 411), 17, PALE, true)
+	option_button(CANCEL_RECT, "Not now", false)
+	option_button(CONFIRM_RECT, "Accept species", true)
+
+func option_button(rect: Rect2, label: String, active: bool, vertical := 5) -> void:
+	panel(rect, 9, Color("4b653e") if active else Color("253e2b"), GOLD if active else OUTLINE)
+	words(label, rect.get_center() + Vector2(0, vertical), 17, IVORY, true)
+
+func draw_control_guide() -> void:
+	words("Controls", Vector2(640, 183), 29, IVORY, true)
+	var keyboard := ["W / A / S / D    Steer and brake", "Space    Flap or surface", "Shift / X    Boost / dive", "Q    Species ability", "E / F    Interact / call", "G / B / J    Swallow / drop / feed", "V / C    View / recenter", "M    World map", "P    Leave a dropping after eating"]
+	var touch := ["Left stick    Steer and brake", "Flap button    Flap or surface", "Boost / Dive    Change speed", "Star button    Species ability", "Bottom prompt / bird    Interact / call", "Food buttons    Swallow / drop / feed", "Camera / drag view    Switch / pan", "Minimap    World map", "Pause    Settings and controls"]
+	words("Keyboard", Vector2(392, 232), 18, GOLD)
+	words("Touch", Vector2(650, 232), 18, GOLD)
+	for i in range(keyboard.size()):
+		words(keyboard[i], Vector2(392, 263 + i * 29), 13, IVORY)
+		words(touch[i], Vector2(650, 263 + i * 29), 13, IVORY)
+	words("Hold Flap to climb. Release at speed to glide.", Vector2(640, 551), 15, PALE, true)
+
+func map_projection(at: Vector3) -> Vector2:
+	return WORLD_MAP_RECT.get_center() + Vector2(at.x / WORLD_EXTENT * WORLD_MAP_RECT.size.x, at.z / WORLD_EXTENT * WORLD_MAP_RECT.size.y)
+
+func draw_world_map() -> void:
+	words("Wildwood map", Vector2(640, 179), 28, IVORY, true)
+	draw_rect(WORLD_MAP_RECT, Color("426943"))
+	for i in range(1, 8):
+		var x := WORLD_MAP_RECT.position.x + WORLD_MAP_RECT.size.x * i / 8.0
+		var y := WORLD_MAP_RECT.position.y + WORLD_MAP_RECT.size.y * i / 8.0
+		line(Vector2(x, WORLD_MAP_RECT.position.y), Vector2(x, WORLD_MAP_RECT.end.y), Color("6f935e"), 1.0)
+		line(Vector2(WORLD_MAP_RECT.position.x, y), Vector2(WORLD_MAP_RECT.end.x, y), Color("6f935e"), 1.0)
+	var last := Vector2.INF
+	for i in range(81):
+		var z := -WORLD_EXTENT * 0.5 + WORLD_EXTENT * i / 80.0
+		var point := map_projection(Vector3(game.world.river_center(z), 0, z))
+		if last.is_finite():
+			line(last, point, Color("7ac3be"), 3.5)
+		last = point
+	for marker: Dictionary in game.bloom_markers():
+		var point := map_projection(marker.position)
+		diamond(point, 7.0, BLOOM_INK)
+		var label: String = marker.kind.capitalize()
+		words(label, point + Vector2(0, -12), 13, IVORY, true)
+	var player := map_projection(game.player.position)
+	draw_circle(player, 5.5, IVORY, true, -1.0, true)
+	draw_circle(player, 8.0, Color("342d1f"), false, 2.0, true)
+	words("North ↑   ·   Pink diamonds: species blooms   ·   White dot: you", Vector2(640, 563), 15, PALE, true)
+
+func draw_danger_alert() -> void:
+	if game.predator_near.is_empty() or game.respawn_timer > 0.0:
+		return
+	var text := "%s nearby" % game.predator_near.capitalize()
+	var box := Rect2(526, 74, 332, 37)
+	panel(box, 13, Color("4c2a24f3"), Color("e9a48a"))
+	words(text, box.get_center() + Vector2(0, 6), 19, Color("ffe4c9"), true)
 
 func draw_status() -> void:
 	panel(Rect2(19, 17, 402, 112), 15)
@@ -285,6 +502,11 @@ func draw_map() -> void:
 	var goal: Vector3 = game.objective()
 	var dot := MAP + Vector2(goal.x - player.x, goal.z - player.z).limit_length(55.0) * map_scale
 	diamond(dot, 7.0, GOLD)
+	for marker: Dictionary in game.bloom_markers():
+		var bloom: Vector3 = marker.position
+		var offset := Vector2(bloom.x - player.x, bloom.z - player.z)
+		if offset.length() <= 62.0:
+			diamond(MAP + offset * map_scale, 5.7, BLOOM_INK)
 	var direction := Vector2(game.facing.x, game.facing.z).normalized()
 	var tangent := direction.orthogonal()
 	draw_colored_polygon(PackedVector2Array([MAP + direction * 14, MAP - direction * 10 + tangent * 10, MAP - direction * 5, MAP - direction * 10 - tangent * 10]), IVORY)
@@ -329,8 +551,9 @@ func draw_button_art(key: String, at: Vector2) -> void:
 			draw_circle(at, 3.7, GOLD, true, -1, true)
 			draw_arc(at + Vector2(0, 2), 21, 0.15, PI - 0.15, 23, GOLD, 2.0, true)
 		"skill":
-			star(at + Vector2(2, -6), 15)
-			star(at + Vector2(-14, 11), 7)
+			star(at + Vector2(2, -7), 13)
+			star(at + Vector2(-13, 5), 5)
+			words("ABILITY", at + Vector2(0, 22), 10, IVORY, true)
 		"call":
 			draw_circle(at + Vector2(-4, 3), 9.5, IVORY, true, -1, true)
 			draw_circle(at + Vector2(1, -5), 5.4, IVORY, true, -1, true)

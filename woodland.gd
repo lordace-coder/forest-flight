@@ -13,6 +13,7 @@ const PONDS := [Vector3(-30, -31, 10.0), Vector3(73, -131, 17.5), Vector3(-229, 
 
 var rng := RandomNumberGenerator.new()
 var flower: Node3D
+var evolution_blooms := {}
 var nests: Array[Node3D] = []
 var waymarks: Array[Node3D] = []
 var trunks: Array[Vector3] = []
@@ -34,6 +35,8 @@ func build() -> void:
 	make_nest(HOME)
 	make_nest(NEW_NEST)
 	make_flower()
+	add_species_bloom("thrush", Vector3(-228, 0, -103), Color("ffbd64"))
+	add_species_bloom("woodpecker", Vector3(224, 0, -180), Color("ef846b"))
 	for center in RINGS:
 		var ring := TorusMesh.new()
 		ring.inner_radius = 2.02
@@ -312,21 +315,51 @@ func make_nest(at: Vector3) -> void:
 		Model.ellipsoid(nest, Vector3(0, 0.16, 0), Vector3(0.48, 0.68, 0.48), Color("ecf4dc"))
 
 func make_flower() -> void:
-	flower = Node3D.new()
-	add_child(flower)
-	flower.position = BLOOM
-	Model.ellipsoid(flower, Vector3(0, -0.9, 0), Vector3(0.22, 1.9, 0.22), Color("65bc67"))
+	flower = blossom(BLOOM, Color("f7a7f2"))
+	flower.hide()
+
+func add_species_bloom(species: String, at: Vector3, color: Color) -> void:
+	at.y = ground_at(at) + 1.5
+	var plant := blossom(at, color)
+	plant.hide()
+	evolution_blooms[species] = plant
+
+func blossom(at: Vector3, color: Color) -> Node3D:
+	var plant := Node3D.new()
+	add_child(plant)
+	plant.position = at
+	Model.ellipsoid(plant, Vector3(0, -0.9, 0), Vector3(0.22, 1.9, 0.22), Color("65bc67"))
 	for i in range(7):
 		var angle := i * TAU / 7.0
-		var petal := Model.ellipsoid(flower, Vector3(cos(angle), 0.13, sin(angle)) * 0.63, Vector3(0.92, 0.25, 0.57), Color("f7a7f2"))
+		var petal := Model.ellipsoid(plant, Vector3(cos(angle), 0.13, sin(angle)) * 0.63, Vector3(0.92, 0.25, 0.57), color)
 		petal.rotation.y = -angle
 		var material := petal.material_override as StandardMaterial3D
 		material.emission_enabled = true
-		material.emission = Color("d43eaa")
-		material.emission_energy_multiplier = 0.58
-	Model.ellipsoid(flower, Vector3(0, 0.12, 0), Vector3(0.7, 0.29, 0.7), Color("ffe7a2"))
+		material.emission = color
+		material.emission_energy_multiplier = 1.05
+	Model.ellipsoid(plant, Vector3(0, 0.12, 0), Vector3(0.7, 0.29, 0.7), Color("ffe7a2"))
+	var shaft := CylinderMesh.new()
+	shaft.top_radius = 0.54
+	shaft.bottom_radius = 1.1
+	shaft.height = 27.0
+	shaft.radial_segments = 16
+	var glow := Model.piece(plant, shaft, Vector3(0, 13.4, 0), color)
+	var beam := ShaderMaterial.new()
+	beam.shader = preload("res://bloom_signal.gdshader")
+	beam.set_shader_parameter("tint", color)
+	glow.material_override = beam
+	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for i in range(8):
+		var swirl := i * 2.399
+		var light := Model.ellipsoid(plant, Vector3(cos(swirl), 1.5 + i * 1.72, sin(swirl)), Vector3.ONE * (0.17 + (i % 2) * 0.13), color)
+		var gem := light.material_override as StandardMaterial3D
+		gem.emission_enabled = true
+		gem.emission = color
+		gem.emission_energy_multiplier = 1.4
+		light.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var lamp := OmniLight3D.new()
-	lamp.light_color = Color("ff8cce")
+	lamp.light_color = color
 	lamp.light_energy = 2.0
 	lamp.omni_range = 10
-	flower.add_child(lamp)
+	plant.add_child(lamp)
+	return plant

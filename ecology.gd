@@ -55,6 +55,10 @@ func populate(woodland: Node3D) -> void:
 		for side in [-1.0, 1.0]:
 			Bird.ellipsoid(swimmer, Vector3(side * 0.16, 0.07, -0.27), Vector3.ONE * 0.085, Color("1f403d"))
 		fish.append(swimmer)
+	for i in range(13):
+		var point := Woods.NEW_NEST + Vector3(3.6 + sin(i * 1.9) * 1.7, 0, -3.2 + cos(i * 1.9) * 2.8)
+		point.y = woodland.ground_at(point) - 0.15
+		seeds.append(Bird.ellipsoid(self, point, Vector3(0.13, 0.07, 0.22), Color("ead195")))
 	for i in range(6):
 		var animal := Bird.new()
 		add_child(animal)
@@ -91,6 +95,25 @@ func make_prospect(species: String, sex: String, at: Vector3) -> void:
 	bird.set_meta("sex", sex)
 	bird.set_meta("perch", at)
 	prospects.append(bird)
+
+func seed_prospects_near(species: String, home: Vector3) -> void:
+	var index := 0
+	for sex in ["Female", "Male"]:
+		var at := home + Vector3(5.2 if index == 0 else -5.2, 0, 6.8 + index * 2.1)
+		if water.water_at(at):
+			at = water.bank_point(at, 2.6)
+		at.y = water.ground_at(at) + 0.36
+		var nearby: Node3D
+		for bird in prospects:
+			if bird.get_meta("species") == species and bird.get_meta("sex") == sex:
+				nearby = bird
+				break
+		if is_instance_valid(nearby):
+			nearby.set_meta("perch", at)
+			nearby.position = at
+		else:
+			make_prospect(species, sex, at)
+		index += 1
 
 func simulate(delta: float, time: float, hunter: Node3D = null) -> void:
 	for i in range(insects.size()):

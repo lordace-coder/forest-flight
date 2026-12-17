@@ -26,6 +26,7 @@ class Territory:
 	var predator_kind := ""
 	var predator_phase := 0.0
 	var predator_alert := 0.0
+	var pursuit := 0.0
 	var predator_rest := 0.0
 	var root: Node3D
 	var adult: Node3D
@@ -422,19 +423,25 @@ func update_predator(colony: Territory, observer: Vector3, targetable: bool, del
 	var ground_hunter := colony.predator_kind in ["fox", "marten"]
 	var clock := fmod(hour + colony.predator_phase, 47.0)
 	colony.predator_rest = maxf(0, colony.predator_rest - delta)
-	var hunting := clock > 24.0 and colony.predator_rest <= 0.0
+	colony.pursuit = maxf(0.0, colony.pursuit - delta)
+	var hunting := (clock > 21.0 or colony.pursuit > 0.0) and colony.predator_rest <= 0.0
 	var angle := hour * 0.21 + colony.predator_phase
 	var target := colony.nest_at + Vector3(cos(angle) * 23, 9, sin(angle) * 19)
 	var bird_visible := is_instance_valid(colony.adult) and colony.adult.visible and predator.position.distance_to(colony.adult.position) < 20.0
 	var traveler := nearby_traveler(predator.position, ground_hunter)
 	var player_low: bool = observer.y - world.ground_at(observer) < (1.05 if ground_hunter else 18.0)
 	var prefer_traveler := is_instance_valid(traveler) and traveler.position.distance_to(predator.position) < observer.distance_to(predator.position) * 0.78
-	var player_near := targetable and player_low and not prefer_traveler and predator.position.distance_to(observer) < (14.0 if ground_hunter else 25.0)
+	var committed := colony.pursuit > 0.0
+	var reach := (20.0 if ground_hunter else 39.0) if committed else (14.0 if ground_hunter else 25.0)
+	var player_near := targetable and player_low and (committed or not prefer_traveler) and predator.position.distance_to(observer) < reach
 	if player_near and not ground_hunter:
 		player_near = not beneath_cover(observer)
 	if hunting and player_near:
-		colony.predator_alert = minf(1.0, colony.predator_alert + delta * 0.62)
+		var before := colony.predator_alert
+		colony.predator_alert = minf(1.0, colony.predator_alert + delta * 0.84)
 		if colony.predator_alert > 0.45:
+			if before <= 0.45:
+				colony.pursuit = 4.8
 			target = observer
 		if colony.predator_alert > threat:
 			threat = colony.predator_alert
@@ -444,6 +451,7 @@ func update_predator(colony: Territory, observer: Vector3, targetable: bool, del
 			attacker_kind = colony.predator_kind
 			colony.predator_rest = 15.0
 			colony.predator_alert = 0.0
+			colony.pursuit = 0.0
 	else:
 		colony.predator_alert = maxf(0.0, colony.predator_alert - delta * 0.7)
 		if hunting and is_instance_valid(traveler):
@@ -506,14 +514,14 @@ func update_passing_predator(observer: Vector3, targetable: bool, delta: float) 
 	var target := passing_destination
 	var speed := 13.8
 	var traveler := nearby_traveler(predator.position, false)
-	if is_instance_valid(traveler):
+	if is_instance_valid(traveler) and passing_alert < 0.5:
 		target = traveler.position
 		speed = 32.2
 		if predator.position.distance_to(target) < 1.3:
 			travelers.erase(traveler)
 			traveler.queue_free()
 			passing_lifetime = minf(passing_lifetime, 4.0)
-	elif targetable and passing_lifetime > 4.0 and distance_to_observer < 29.0 and not beneath_cover(observer):
+	elif targetable and passing_lifetime > 4.0 and distance_to_observer < (40.0 if passing_alert > 0.50 else 29.0) and not beneath_cover(observer):
 		passing_alert = minf(1.0, passing_alert + delta * 0.73)
 		if passing_alert > threat:
 			threat = passing_alert
@@ -592,6 +600,35 @@ func answer_call(at: Vector3) -> String:
 			colony.next_song = hour + 7.0
 			return colony.species
 	return ""
+
+func closest_fish(at: Vector3, reach: float) -> Node3D:
+	var closest: Node3D
+	for colony in living.values():
+		for swimmer: Node3D in colony.fish:
+			var distance := swimmer.position.distance_to(at)
+			if swimmer.visible and distance < reach:
+				closest = swimmer
+				reach = distance
+	return closest
+
+func warning_near(at: Vector3) -> String:
+	if is_instance_valid(passing_predator) and passing_predator.position.distance_to(at) < 25.0:
+		return "goshawk"
+	for colony in living.values():
+		if not is_instance_valid(colony.predator):
+			continue
+		var ground: bool = colony.predator_kind in ["fox", "marten"]
+		if colony.predator.position.distance_to(at) < (11.0 if ground else 23.0):
+			return colony.predator_kind
+	return ""
+
+func adopt_fledgling(chick: Node3D, origin: Vector3) -> void:
+	chick.reparent(self, true)
+	var destination := origin + Vector3(27, 9, -22)
+	destination.y = maxf(destination.y, world.ground_at(destination) + 6.5)
+	chick.set_meta("destination", destination)
+	chick.set_meta("speed", 8.3)
+	travelers.append(chick)
 
 func song_wave(pitch: float, length: float) -> AudioStreamWAV:
 	const RATE := 22050
