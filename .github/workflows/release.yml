@@ -1,21 +1,23 @@
-name: Build and publish game
+name: Build game packages
 
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
       GODOT_RELEASE: 4.7.2-stable
       GODOT_TEMPLATE: 4.7.2.stable
       BUILD_TOOLS: 35.0.1
+      RELEASE_BUILD: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -31,7 +33,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
+          version="$(sed -n 's/^config\/version="\([0-9][0-9.]*\)"$/\1/p' project.godot)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$RELEASE_BUILD" == true && "v$version" != "$GITHUB_REF_NAME" ]]; then
+            echo 'Tag must match the project version.' >&2
+            exit 1
+          fi
           grep -Fx "config/version=\"$version\"" project.godot
           grep -Fx "version/name=\"$version\"" export_presets.cfg
           grep -Fx 'textures/vram_compression/import_etc2_astc=true' project.godot
@@ -66,6 +73,7 @@ jobs:
             printf 'XDG_CONFIG_HOME=%s\n' "$config_root"
             printf 'XDG_DATA_HOME=%s\n' "$data_root"
             printf 'BUILD_ROOT=%s\n' "$build_root"
+            printf 'GAME_VERSION=%s\n' "$version"
           } >> "$GITHUB_ENV"
 
       - name: Test touch and desktop input
@@ -78,30 +86,43 @@ jobs:
       - name: Export and validate signed Android APK
         shell: bash
         env:
-          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_SIGNING_KEYSTORE_B64 }}
-          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+          ANDROID_KEYSTORE_B64: ${{ github.event_name == 'push' && github.ref_type == 'tag' && secrets.ANDROID_SIGNING_KEYSTORE_B64 || '' }}
+          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: ${{ github.event_name == 'push' && github.ref_type == 'tag' && secrets.ANDROID_SIGNING_PASSWORD || '' }}
           GODOT_ANDROID_KEYSTORE_RELEASE_USER: forest-flight
         run: |
           set -euo pipefail
-          : "${ANDROID_KEYSTORE_B64:?Configure the Android signing keystore secret}"
-          : "${GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD:?Configure the Android signing password secret}"
-          export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$RUNNER_TEMP/forest-flight-release.p12"
+          export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$RUNNER_TEMP/forest-flight-signing.p12"
           trap 'rm -f -- "$GODOT_ANDROID_KEYSTORE_RELEASE_PATH"' EXIT
           umask 077
-          printf '%s' "$ANDROID_KEYSTORE_B64" | base64 --decode > "$GODOT_ANDROID_KEYSTORE_RELEASE_PATH"
+          package='com.lordace.forestflight'
+          suffix=''
+          if [[ "$RELEASE_BUILD" == true ]]; then
+            : "${ANDROID_KEYSTORE_B64:?Configure the ANDROID_SIGNING_KEYSTORE_B64 repository secret before tagging a public release}"
+            : "${GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD:?Configure the ANDROID_SIGNING_PASSWORD repository secret before tagging a public release}"
+            printf '%s' "$ANDROID_KEYSTORE_B64" | base64 --decode > "$GODOT_ANDROID_KEYSTORE_RELEASE_PATH"
+          else
+            export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD="$(openssl rand -hex 24)"
+            printf '::add-mask::%s\n' "$GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD"
+            keytool -genkeypair -keystore "$GODOT_ANDROID_KEYSTORE_RELEASE_PATH" -storetype PKCS12 \
+              -alias "$GODOT_ANDROID_KEYSTORE_RELEASE_USER" -keyalg RSA -keysize 2048 -validity 365 \
+              -dname 'CN=Forest Flight Preview' -storepass:env GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD \
+              -keypass:env GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD -noprompt
+            package='com.lordace.forestflight.preview'
+            suffix='-Preview'
+            sed -i 's/^package\/unique_name="com\.lordace\.forestflight"$/package\/unique_name="com.lordace.forestflight.preview"/; s/^package\/name="Forest Flight"$/package\/name="Forest Flight Preview"/' export_presets.cfg
+          fi
           unset ANDROID_KEYSTORE_B64
           mkdir -p licenses
           FOREST_FLIGHT_NOTICE_PATH="$PWD/licenses/GODOT-NOTICES.txt" "$GODOT_BIN" --headless --path . --script res://tools/godot_notices.gd
 
-          version="${GITHUB_REF_NAME#v}"
-          apk="$BUILD_ROOT/Forest-Flight-Wildwood-v$version-Android.apk"
+          apk="$BUILD_ROOT/Forest-Flight-Wildwood-v$GAME_VERSION-Android$suffix.apk"
           "$GODOT_BIN" --headless --path . --export-release Android "$apk"
           test -s "$apk"
           tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
           "$tools/apksigner" verify --verbose --print-certs "$apk"
           "$tools/aapt" dump badging "$apk" | tee "$BUILD_ROOT/android-badging.txt"
-          grep -F "package: name='com.lordace.forestflight'" "$BUILD_ROOT/android-badging.txt"
-          grep -F "versionName='$version'" "$BUILD_ROOT/android-badging.txt"
+          grep -F "package: name='$package'" "$BUILD_ROOT/android-badging.txt"
+          grep -F "versionName='$GAME_VERSION'" "$BUILD_ROOT/android-badging.txt"
           grep -E "native-code:.*'arm64-v8a'" "$BUILD_ROOT/android-badging.txt"
           grep -E "native-code:.*'armeabi-v7a'" "$BUILD_ROOT/android-badging.txt"
 
@@ -109,7 +130,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
           windows="$BUILD_ROOT/windows"
           mkdir -p "$windows"
           "$GODOT_BIN" --headless --path . --export-release Windows "$windows/Forest Flight - Wildwood.exe"
@@ -117,9 +137,44 @@ jobs:
           cp README.md "$windows/README.md"
           cp licenses/GODOT-NOTICES.txt "$windows/GODOT-NOTICES.txt"
           cp licenses/GODOT-NOTICES.txt "$BUILD_ROOT/GODOT-NOTICES.txt"
-          (cd "$windows" && zip -q "$BUILD_ROOT/Forest-Flight-Wildwood-v$version-Windows-x64.zip" ./*)
+          (cd "$windows" && zip -q "$BUILD_ROOT/Forest-Flight-Wildwood-v$GAME_VERSION-Windows-x64.zip" ./*)
           cd "$BUILD_ROOT"
           sha256sum ./*.apk ./*.zip > SHA256SUMS.txt
+
+      - name: Upload build packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.RELEASE_BUILD == 'true' && 'Forest-Flight-Release' || 'Forest-Flight-Preview' }}
+          path: |
+            ${{ env.BUILD_ROOT }}/*.apk
+            ${{ env.BUILD_ROOT }}/*.zip
+            ${{ env.BUILD_ROOT }}/GODOT-NOTICES.txt
+            ${{ env.BUILD_ROOT }}/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Explain preview installation
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          Download the **Forest-Flight-Preview** artifact for the Android APK and Windows ZIP.
+          Android previews install separately from the public game. Each run uses a temporary signing key, so uninstall any earlier preview before installing a new one.
+          EOF
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Forest-Flight-Release
+          path: packages
 
       - name: Publish GitHub release
         shell: bash
@@ -128,7 +183,7 @@ jobs:
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
-          assets=("$BUILD_ROOT/Forest-Flight-Wildwood-v$version-Android.apk" "$BUILD_ROOT/Forest-Flight-Wildwood-v$version-Windows-x64.zip" "$BUILD_ROOT/GODOT-NOTICES.txt" "$BUILD_ROOT/SHA256SUMS.txt")
+          assets=("packages/Forest-Flight-Wildwood-v$version-Android.apk" "packages/Forest-Flight-Wildwood-v$version-Windows-x64.zip" "packages/GODOT-NOTICES.txt" "packages/SHA256SUMS.txt")
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo 'This tag already has a release. Create a new version to replace its binaries.'
             exit 1
