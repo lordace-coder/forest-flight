@@ -274,18 +274,22 @@ func habitat_name() -> String:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and started and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
-		if not manual_camera:
-			orbit_yaw = atan2(-camera_heading.x, -camera_heading.z)
-		manual_camera = true
-		orbit_yaw -= event.relative.x * 0.007
-		orbit_height = clampf(orbit_height + event.relative.y * 0.026, -0.7, 8.0)
+		pan_camera(event.relative)
+
+func pan_camera(relative: Vector2) -> void:
+	if not manual_camera:
+		orbit_yaw = atan2(-camera_heading.x, -camera_heading.z)
+	manual_camera = true
+	orbit_yaw -= relative.x * 0.007
+	orbit_height = clampf(orbit_height + relative.y * 0.026, -0.7, 8.0)
 
 func feed(delta: float, call: bool) -> void:
 	if call:
 		chirp(980, 0.13)
 	player.pose(delta, false, 0.0)
 	if forage_phase == Forage.LOST:
-		var direction := Vector3(axis(KEY_D, KEY_A, KEY_RIGHT, KEY_LEFT), 0, -axis(KEY_W, KEY_S, KEY_UP, KEY_DOWN)).limit_length()
+		var stick: Vector2 = game_hud.joystick
+		var direction := Vector3(axis(KEY_D, KEY_A, KEY_RIGHT, KEY_LEFT), 0, -axis(KEY_W, KEY_S, KEY_UP, KEY_DOWN)).limit_length() if stick.is_zero_approx() else Vector3(stick.x, 0, stick.y)
 		player.position += direction * delta * 3.25
 		player.position.y = move_toward(player.position.y, perch_height(), delta * 3.3)
 		turn_bird(player, direction, delta, 0.0)

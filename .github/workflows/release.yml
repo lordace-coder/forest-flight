@@ -1,0 +1,138 @@
+name: Build and publish game
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GODOT_RELEASE: 4.7.2-stable
+      GODOT_TEMPLATE: 4.7.2.stable
+      BUILD_TOOLS: 35.0.1
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Godot and Android tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          grep -Fx "config/version=\"$version\"" project.godot
+          grep -Fx "version/name=\"$version\"" export_presets.cfg
+          grep -Fx 'textures/vram_compression/import_etc2_astc=true' project.godot
+
+          godot_root="$RUNNER_TEMP/forest-godot"
+          config_root="$RUNNER_TEMP/forest-config"
+          data_root="$RUNNER_TEMP/forest-data"
+          build_root="$RUNNER_TEMP/forest-build"
+          template_dir="$data_root/godot/export_templates/$GODOT_TEMPLATE"
+          mkdir -p "$godot_root" "$config_root/godot" "$template_dir" "$build_root"
+
+          release_url="https://github.com/godotengine/godot-builds/releases/download/$GODOT_RELEASE"
+          curl --fail --silent --show-error --location --retry 3 "$release_url/Godot_v${GODOT_RELEASE}_linux.x86_64.zip" -o "$godot_root/editor.zip"
+          curl --fail --silent --show-error --location --retry 3 "$release_url/Godot_v${GODOT_RELEASE}_export_templates.tpz" -o "$godot_root/templates.tpz"
+          unzip -q "$godot_root/editor.zip" -d "$godot_root"
+          unzip -j -q "$godot_root/templates.tpz" templates/android_release.apk templates/windows_release_x86_64.exe templates/version.txt -d "$template_dir"
+          godot="$godot_root/Godot_v${GODOT_RELEASE}_linux.x86_64"
+          chmod +x "$godot"
+          "$godot" --version
+
+          sdk="${ANDROID_HOME:?Android SDK is missing on the runner}"
+          sdkmanager --sdk_root="$sdk" "platforms;android-35" "build-tools;$BUILD_TOOLS" >/dev/null
+          cat > "$config_root/godot/editor_settings-4.7.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/android_sdk_path = "$sdk"
+          EOF
+          {
+            printf 'GODOT_BIN=%s\n' "$godot"
+            printf 'XDG_CONFIG_HOME=%s\n' "$config_root"
+            printf 'XDG_DATA_HOME=%s\n' "$data_root"
+            printf 'BUILD_ROOT=%s\n' "$build_root"
+          } >> "$GITHUB_ENV"
+
+      - name: Test touch and desktop input
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path . --script res://tools/touch_smoke.gd --quit-after 600 | tee "$RUNNER_TEMP/touch-test.log"
+          grep -Fx 'PASS: desktop Auto, touch joystick, multitouch, pause, and persisted controls.' "$RUNNER_TEMP/touch-test.log"
+
+      - name: Export and validate signed Android APK
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_SIGNING_KEYSTORE_B64 }}
+          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+          GODOT_ANDROID_KEYSTORE_RELEASE_USER: forest-flight
+        run: |
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE_B64:?Configure the Android signing keystore secret}"
+          : "${GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD:?Configure the Android signing password secret}"
+          export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$RUNNER_TEMP/forest-flight-release.p12"
+          trap 'rm -f -- "$GODOT_ANDROID_KEYSTORE_RELEASE_PATH"' EXIT
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_B64" | base64 --decode > "$GODOT_ANDROID_KEYSTORE_RELEASE_PATH"
+          unset ANDROID_KEYSTORE_B64
+          mkdir -p licenses
+          FOREST_FLIGHT_NOTICE_PATH="$PWD/licenses/GODOT-NOTICES.txt" "$GODOT_BIN" --headless --path . --script res://tools/godot_notices.gd
+
+          version="${GITHUB_REF_NAME#v}"
+          apk="$BUILD_ROOT/Forest-Flight-Wildwood-v$version-Android.apk"
+          "$GODOT_BIN" --headless --path . --export-release Android "$apk"
+          test -s "$apk"
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          "$tools/aapt" dump badging "$apk" | tee "$BUILD_ROOT/android-badging.txt"
+          grep -F "package: name='com.lordace.forestflight'" "$BUILD_ROOT/android-badging.txt"
+          grep -F "versionName='$version'" "$BUILD_ROOT/android-badging.txt"
+          grep -E "native-code:.*'arm64-v8a'" "$BUILD_ROOT/android-badging.txt"
+          grep -E "native-code:.*'armeabi-v7a'" "$BUILD_ROOT/android-badging.txt"
+
+      - name: Export Windows and package release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          windows="$BUILD_ROOT/windows"
+          mkdir -p "$windows"
+          "$GODOT_BIN" --headless --path . --export-release Windows "$windows/Forest Flight - Wildwood.exe"
+          test -s "$windows/Forest Flight - Wildwood.exe"
+          cp README.md "$windows/README.md"
+          cp licenses/GODOT-NOTICES.txt "$windows/GODOT-NOTICES.txt"
+          cp licenses/GODOT-NOTICES.txt "$BUILD_ROOT/GODOT-NOTICES.txt"
+          (cd "$windows" && zip -q "$BUILD_ROOT/Forest-Flight-Wildwood-v$version-Windows-x64.zip" ./*)
+          cd "$BUILD_ROOT"
+          sha256sum ./*.apk ./*.zip > SHA256SUMS.txt
+
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          assets=("$BUILD_ROOT/Forest-Flight-Wildwood-v$version-Android.apk" "$BUILD_ROOT/Forest-Flight-Wildwood-v$version-Windows-x64.zip" "$BUILD_ROOT/GODOT-NOTICES.txt" "$BUILD_ROOT/SHA256SUMS.txt")
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'This tag already has a release. Create a new version to replace its binaries.'
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Forest Flight v$version — Wildwood" \
+            --notes 'Signed Android APK for ARM64 and ARMv7 and a Windows x64 ZIP, both built by GitHub Actions. Android enables the touch HUD automatically and desktop hides the virtual controls by default. Open the pause menu to choose Auto, Show, or Hide. The Godot project enables ETC2/ASTC texture imports.'

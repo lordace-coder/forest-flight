@@ -2,7 +2,7 @@
 
 You hatch as a baby sparrow in a forest nest. Watch your mother leave the nest, search a clearing, and bring back worms. Forage on foot if she is taken by a predator. After three meals, fly through the practice rings and lose the hawk in the ferns. The riverbloom opens a second life as a kingfisher chick. Hunt two fish in the river to grow into an adult.
 
-Open `Forest Flight - Wildwood.exe` to play on Windows. To edit the game, import `project.godot` in Godot 4 and run the project with F5. The birds and world are built from 3D geometry in Godot.
+Open `Forest Flight - Wildwood.exe` to play on Windows. The Android release provides a signed APK for sideloading. To edit the game, import `project.godot` in Godot 4 and run the project with F5. The birds and world are built from 3D geometry in Godot.
 
 ## Controls
 
@@ -22,6 +22,15 @@ Open `Forest Flight - Wildwood.exe` to play on Windows. To edit the game, import
 | **Q** | Sparrow quick bank or kingfisher fish focus |
 | **F** | Call to a nearby bird of your species |
 | **R** | Restart |
+| **Esc** | Pause and open control settings |
+
+Android shows the touch controls automatically. Use the left stick to steer, hold the right-hand flight buttons, drag the open area to pan the camera, and tap the bottom prompt to interact. On desktop, the touch controls are hidden by default. Pause and choose **Auto**, **Show**, or **Hide** to override the setting. The choice is saved on the device.
+
+## Android export
+
+Use the `Android` export preset with the matching Godot Android templates, OpenJDK 17, and the Android SDK configured in Godot. ETC2/ASTC VRAM texture import is enabled in the project. The release APK supports ARM64 and ARMv7 and uses package ID `com.lordace.forestflight`. Supply a release keystore via Godot’s signing settings or `GODOT_ANDROID_KEYSTORE_RELEASE_PATH`, `GODOT_ANDROID_KEYSTORE_RELEASE_USER`, and `GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD`. Keep the signing key private and reuse it for updates.
+
+GitHub Actions builds releases when a version tag is pushed. The version in `project.godot` and the Android preset must match the tag. Configure the repository’s encrypted `ANDROID_SIGNING_KEYSTORE_B64` and `ANDROID_SIGNING_PASSWORD` secrets for the `forest-flight` key alias. The workflow tests the controls, validates the signed APK, and publishes it alongside the Windows ZIP and checksums.
 
 Energy is spent per flap and recovered after landing or catching a fish. Shift uses the same energy per flap as ordinary flight. The sparrow turns quickly, takes frequent low-cost wingbeats, and can start gliding lower. The kingfisher has stronger, less frequent wingbeats and a higher top speed, with wider turns and a lower flight ceiling. The camera follows your flight path unless you pan it.
 

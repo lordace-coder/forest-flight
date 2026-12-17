@@ -13,11 +13,18 @@ const BUTTONS := {
 }
 const JOY := Vector2(154, 548)
 const MAP := Vector2(1129, 106)
+const SETTINGS_PATH := "user://controls.cfg"
+const CONTROL_OPTIONS := ["Auto", "Show", "Hide"]
+const RESUME_RECT := Rect2(491, 414, 298, 46)
+
+enum ControlMode { AUTO, SHOW, HIDE }
 
 var game: Node3D
 var joystick := Vector2.ZERO
 var actions := {}
 var pointers := {}
+var control_mode := ControlMode.AUTO
+var joystick_pointer := -2
 var cached_boxes := {}
 var font := ThemeDB.fallback_font
 var art_scale := Vector2.ONE
@@ -25,6 +32,34 @@ var art_scale := Vector2.ONE
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var config := ConfigFile.new()
+	if config.load(SETTINGS_PATH) == OK:
+		control_mode = clampi(int(config.get_value("controls", "touch_overlay", ControlMode.AUTO)), ControlMode.AUTO, ControlMode.HIDE) as ControlMode
+
+func shows_touch_controls() -> bool:
+	return control_mode == ControlMode.SHOW or (control_mode == ControlMode.AUTO and OS.has_feature("mobile"))
+
+func set_control_mode(value: ControlMode) -> void:
+	control_mode = value
+	clear_pointers()
+	var config := ConfigFile.new()
+	config.set_value("controls", "touch_overlay", control_mode)
+	config.save(SETTINGS_PATH)
+
+func clear_pointers() -> void:
+	actions.clear()
+	pointers.clear()
+	joystick = Vector2.ZERO
+	joystick_pointer = -2
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
+		clear_pointers()
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST and is_instance_valid(game):
+		if game.started:
+			pause_game()
+		else:
+			get_tree().quit()
 
 func _process(_delta: float) -> void:
 	if is_instance_valid(game) and game.started:
@@ -37,31 +72,45 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_ESCAPE:
 		pause_game()
 		return
+	if event.device == InputEvent.DEVICE_ID_EMULATION:
+		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		pointer(-1, event.position / art_scale, event.pressed)
 	elif event is InputEventScreenTouch:
-		pointer(event.index, event.position / art_scale, event.pressed)
+		pointer(event.index, event.position / art_scale, event.pressed and not event.canceled)
 	elif event is InputEventMouseMotion and pointers.get(-1, "") == "joy":
 		move_joystick(event.position / art_scale)
-	elif event is InputEventScreenDrag and pointers.get(event.index, "") == "joy":
-		move_joystick(event.position / art_scale)
+	elif event is InputEventScreenDrag:
+		match pointers.get(event.index, ""):
+			"joy": move_joystick(event.position / art_scale)
+			"look": game.pan_camera(event.relative / art_scale)
 
 func pointer(id: int, at: Vector2, pressed: bool) -> void:
 	if not pressed:
 		var released: String = pointers.get(id, "")
 		if released == "joy":
 			joystick = Vector2.ZERO
-		elif actions.has(released):
-			actions.erase(released)
+			joystick_pointer = -2
 		pointers.erase(id)
+		if actions.has(released) and not released in pointers.values():
+			actions.erase(released)
 		return
 	if game.respawn_timer > 0:
 		return
 	if get_tree().paused:
-		if at.distance_to(Vector2(1238, 43)) < 31.0 or Rect2(500, 347, 280, 78).has_point(at):
+		for i in range(CONTROL_OPTIONS.size()):
+			if setting_option(i).has_point(at):
+				set_control_mode(i as ControlMode)
+				return
+		if (shows_touch_controls() and at.distance_to(Vector2(1238, 43)) < 31.0) or RESUME_RECT.has_point(at):
 			pause_game()
 		return
+	if not shows_touch_controls():
+		return
 	if at.distance_to(JOY) <= 120.0:
+		if joystick_pointer != -2:
+			return
+		joystick_pointer = id
 		pointers[id] = "joy"
 		move_joystick(at)
 		return
@@ -89,6 +138,8 @@ func pointer(id: int, at: Vector2, pressed: bool) -> void:
 				return
 	if Rect2(472, 636, 334, 57).has_point(at):
 		game.interact_from_hud()
+	elif id >= 0 and Rect2(412, 92, 560, 512).has_point(at):
+		pointers[id] = "look"
 
 func move_joystick(point: Vector2) -> void:
 	joystick = ((point - JOY) / 76.0).limit_length()
@@ -97,9 +148,10 @@ func move_joystick(point: Vector2) -> void:
 
 func pause_game() -> void:
 	get_tree().paused = not get_tree().paused
-	actions.clear()
-	pointers.clear()
-	joystick = Vector2.ZERO
+	clear_pointers()
+
+func setting_option(index: int) -> Rect2:
+	return Rect2(491 + index * 102, 350, 94, 38)
 
 func _draw() -> void:
 	if not is_instance_valid(game) or not game.started:
@@ -108,18 +160,25 @@ func _draw() -> void:
 	draw_status()
 	draw_compass()
 	draw_map()
-	draw_joystick()
-	for key in BUTTONS:
-		var layout: Vector3 = BUTTONS[key]
-		var center := Vector2(layout.x, layout.y)
-		disc(center, layout.z, key == "flap", actions.has(key))
-		draw_button_art(key, center)
+	if shows_touch_controls():
+		draw_joystick()
+		for key in BUTTONS:
+			var layout: Vector3 = BUTTONS[key]
+			var center := Vector2(layout.x, layout.y)
+			disc(center, layout.z, key == "flap", actions.has(key))
+			draw_button_art(key, center)
 	draw_prompt()
 	if get_tree().paused:
 		draw_rect(Rect2(0, 0, 1280, 720), Color(0.02, 0.07, 0.035, 0.58))
-		panel(Rect2(500, 300, 280, 125), 20)
-		words("Paused", Vector2(640, 346), 34, IVORY, true)
-		words("Resume", Vector2(640, 391), 22, GOLD, true)
+		panel(Rect2(468, 244, 344, 235), 20)
+		words("Paused", Vector2(640, 299), 34, IVORY, true)
+		words("On-screen controls", Vector2(640, 335), 17, IVORY, true)
+		for i in range(CONTROL_OPTIONS.size()):
+			var option := setting_option(i)
+			panel(option, 9, Color("4b653e") if i == control_mode else Color("253e2b"), GOLD if i == control_mode else OUTLINE)
+			words(CONTROL_OPTIONS[i], option.get_center() + Vector2(0, 6), 16, IVORY, true)
+		panel(RESUME_RECT, 10)
+		words("Resume", RESUME_RECT.get_center() + Vector2(0, 7), 22, GOLD, true)
 	elif game.respawn_timer > 0.0:
 		draw_rect(Rect2(0, 0, 1280, 720), Color(0.17, 0.07, 0.055, 0.62))
 		panel(Rect2(450, 294, 380, 118), 20, Color("422d26f5"), Color("ca9277"))
@@ -281,12 +340,14 @@ func draw_button_art(key: String, at: Vector2) -> void:
 				draw_arc(at + Vector2(2, -4), radius, -0.75, 0.75, 16, IVORY, 1.35, true)
 
 func draw_prompt() -> void:
-	var line_text: String = "Hold FLAP to lift off"
+	var touch := shows_touch_controls()
+	var line_text := "Hold FLAP to lift off" if touch else "Hold SPACE to lift off"
 	if not game.carried_food.is_empty():
-		line_text = "Carrying %s" % game.carried_food
-		for i in range(3):
-			panel(Rect2(478 + i * 112, 585, 105, 37), 12)
-			words(["G  Swallow", "B  Drop", "J  Feed"][i], Vector2(531 + i * 112, 610), 15, IVORY, true)
+		line_text = "Carrying %s" % game.carried_food if touch else "%s · G Swallow · B Drop · J Feed" % game.carried_food.capitalize()
+		if touch:
+			for i in range(3):
+				panel(Rect2(478 + i * 112, 585, 105, 37), 12)
+				words(["Swallow", "Drop", "Feed"][i], Vector2(531 + i * 112, 610), 15, IVORY, true)
 	elif game.water_danger > 0.19:
 		line_text = "Predator near · Reach the bank"
 	elif game.danger > 0.20:
@@ -297,13 +358,13 @@ func draw_prompt() -> void:
 	elif game.message_timer > 0.0 and not game.feedback.text.is_empty() and game.life != 1:
 		line_text = game.feedback.text
 	elif game.life == 0:
-		line_text = "E Call · Tab Watch Mother"
+		line_text = "Tap to call Mother" if touch else "E Call · Tab Watch Mother"
 	elif game.life == 1 and game.player.position.y > 3.3:
-		line_text = "Hold FLAP to rise · Release to glide"
+		line_text = "Hold FLAP to rise · Release to glide" if touch else "Hold SPACE to rise · Release to glide"
 	elif game.life == 5:
-		line_text = "Dive · E Strike fish · Q Focus"
+		line_text = "Dive · Tap here to strike" if touch else "Dive · E Strike fish · Q Focus"
 	elif game.life > 1:
-		line_text = "E Interact · F Call · V View"
+		line_text = "Tap here to interact" if touch else "E Interact · F Call · V View"
 	var width := clampf(font.get_string_size(line_text).x * 1.22 + 105.0, 334.0, 560.0)
 	panel(Rect2(640.0 - width * 0.5, 638, width, 52), 25)
 	wing(Vector2(673.0 - width * 0.5, 663), 0.28, IVORY)
