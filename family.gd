@@ -52,17 +52,34 @@ func pick_site(at: Vector3) -> void:
 func step(delta: float) -> void:
 	if not is_instance_valid(game.mate):
 		return
-	if game.mate_bond >= 2:
+	if home.is_finite() and game.mate_bond >= 2:
 		move_mate(delta)
+	else:
+		var mate: Node3D = game.mate
+		var perch: Vector3 = mate.get_meta("perch", mate.position)
+		move_companion(mate, perch, 3.0, delta)
 	update_incubation(delta)
 	update_chicks(delta)
 
 func move_mate(delta: float) -> void:
 	var mate: Node3D = game.mate
-	var anchor: Vector3 = home if home.is_finite() else game.species_nest()
+	var anchor := home
 	var at_nest := anchor + Vector3(0.71, 0.28, 0.13)
 	var nestkeeper: bool = mate.get_meta("sex") == "Female"
-	if nestkeeper and home.is_finite() and not game.eggs_laid:
+	var hunter: Node3D = game.wildlife.nearest_hunter(mate.position, 10.0)
+	if is_instance_valid(hunter) and not (nestkeeper and not game.clutch.is_empty()):
+		var refuge: Vector3 = mate.get_meta("refuge", Vector3.INF)
+		if not refuge.is_finite() or mate.position.distance_to(refuge) < 0.48:
+			refuge = game.wildlife.escape_goal(mate.position, hunter)
+			mate.set_meta("refuge", refuge)
+		move_companion(mate, refuge, 11.2, delta)
+		return
+	if mate.has_meta("refuge"):
+		mate.remove_meta("refuge")
+	if game.world.night and task not in [Task.RETURN_TWIG, Task.RETURN_FOOD]:
+		move_companion(mate, at_nest, 6.1, delta)
+		return
+	if nestkeeper and not game.eggs_laid:
 		var patch := foraging_spot(anchor, gathered)
 		if task != Task.RETURN_TWIG:
 			if not is_instance_valid(twig_supply) or twig_supply.is_queued_for_deletion():
@@ -84,11 +101,11 @@ func move_mate(delta: float) -> void:
 		task = Task.INCUBATE
 		move_companion(mate, at_nest, 6.0, delta)
 		return
-	if not game.wildlife.warning_near(mate.position).is_empty() and mate.position.distance_to(anchor) < 28:
-		move_companion(mate, at_nest + Vector3.UP * 1.6, 11.2, delta)
-		return
 	match task:
 		Task.SCOUT:
+			if not is_instance_valid(hungry_chick()):
+				task = Task.REST
+				return
 			if not is_instance_valid(food):
 				food = select_food(anchor, gathered)
 			if not is_instance_valid(food):
@@ -116,9 +133,9 @@ func move_mate(delta: float) -> void:
 				rest_time = 4.0
 		_:
 			rest_time -= delta
-			var post := at_nest if nestkeeper else anchor + Vector3(-2.4, 1.0, 1.7)
+			var post := foraging_spot(anchor, 1) if game.chicks.is_empty() or not is_instance_valid(hungry_chick()) else at_nest
 			move_companion(mate, post, 5.4, delta)
-			if rest_time <= 0.0:
+			if rest_time <= 0.0 and is_instance_valid(hungry_chick()):
 				task = Task.SCOUT
 
 func move_companion(bird: Node3D, target: Vector3, speed: float, delta: float) -> bool:
@@ -213,6 +230,7 @@ func update_incubation(delta: float) -> void:
 		chick.set_meta("meals", 0)
 		chick.set_meta("home", egg.position)
 		chick.set_meta("age", 0.0)
+		chick.set_meta("brood_index", game.chicks.size())
 		var call := AudioStreamPlayer3D.new()
 		chick.add_child(call)
 		call.stream = game.wildlife.call_sounds[game.species]
@@ -240,28 +258,54 @@ func hungry_chick() -> Node3D:
 func feed_chick(chick: Node3D) -> void:
 	var meals: int = chick.get_meta("meals", 0) + 1
 	chick.set_meta("meals", meals)
+	if meals == 3:
+		chick.set_meta("departure_age", maxf(22.0, float(chick.get_meta("age", 0.0)) + 10.0))
 	chick.scale = Vector3.ONE * minf(0.94, 0.43 + 0.165 * meals)
 	if meals >= 2 and not chicks_ready:
 		chicks_ready = true
 		game.show_message("A chick fledged. Return to its nest to begin another generation.")
 
 func update_chicks(delta: float) -> void:
-	for index in range(game.chicks.size()):
-		var chick: Node3D = game.chicks[index]
+	for chick: Node3D in game.chicks.duplicate():
 		var age: float = float(chick.get_meta("age", 0.0)) + delta
 		chick.set_meta("age", age)
 		var meals: int = chick.get_meta("meals", 0)
 		var spot: Vector3 = chick.get_meta("home")
+		var index: int = chick.get_meta("brood_index", 0)
 		var arc := age * 0.91 + index * PI
-		if meals < 2:
-			chick.pose(delta, false, 0.0)
-			chick.rotation.x = -0.18 * maxf(0, sin(arc))
-			if age > float(chick.get_meta("next_call", INF)) and chick.position.distance_to(game.player.position) < 20.0:
-				chick.get_meta("call").play()
-				chick.set_meta("next_call", age + 8.0 + index)
+		if game.world.night:
+			if move_companion(chick, spot, 6.2, delta):
+				chick.rotation.x = -0.19
 			continue
-		if not game.wildlife.warning_near(chick.position).is_empty():
-			move_companion(chick, spot, 10.0, delta)
+		if meals < 2:
+			var nearby: bool = game.player.position.distance_to(chick.position) < 6.0 or game.mate.position.distance_to(chick.position) < 3.4
+			var bob := pow(maxf(0.0, sin(age * (6.3 if nearby else 2.4) + index * 2.0)), 3.0)
+			var hop := Vector3(sin(arc) * 0.11, bob * (0.18 if nearby else 0.05), cos(arc) * 0.11)
+			chick.position = spot + hop
+			chick.pose(delta, nearby and bob > 0.5, 0.25)
+			chick.rotation.x = bob * (0.25 if nearby else -0.12)
+			if nearby and age > float(chick.get_meta("next_call", INF)):
+				chick.get_meta("call").play()
+				chick.set_meta("next_call", age + 7.0 + index)
+			continue
+		var hunter: Node3D = game.wildlife.nearest_hunter(chick.position, 10.0)
+		if is_instance_valid(hunter):
+			var refuge: Vector3 = chick.get_meta("refuge", Vector3.INF)
+			if not refuge.is_finite():
+				refuge = game.wildlife.escape_goal(chick.position, hunter)
+				chick.set_meta("refuge", refuge)
+			move_companion(chick, refuge, 10.0, delta)
+			continue
+		if chick.has_meta("refuge"):
+			chick.remove_meta("refuge")
+		if meals >= 3 and age >= float(chick.get_meta("departure_age", INF)):
+			if chick.has_meta("prey"):
+				var unused: Node3D = chick.get_meta("prey")
+				if is_instance_valid(unused) and unused.has_meta("family_food"):
+					consume_patch(unused, unused.get_meta("family_food"))
+				chick.remove_meta("prey")
+			game.chicks.erase(chick)
+			game.wildlife.adopt_fledgling(chick, spot)
 			continue
 		if meals >= 3 and fmod(age + index * 6.0, 21.0) > 13.0:
 			var prey: Node3D = chick.get_meta("prey") if chick.has_meta("prey") else null
@@ -271,7 +315,6 @@ func update_chicks(delta: float) -> void:
 			if is_instance_valid(prey) and move_companion(chick, prey.position + Vector3.UP * 0.18, 7.1, delta):
 				consume_patch(prey, prey.get_meta("family_food", "fish"))
 				chick.remove_meta("prey")
-				chick.set_meta("age", age + 8.0)
 				game.leave_dropping(chick.position)
 			continue
 		var rise := pow(maxf(0, sin(arc * 0.55)), 2.0)

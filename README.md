@@ -2,7 +2,7 @@
 
 You hatch as a baby sparrow in a forest nest. Watch your mother leave the nest, search a clearing, and bring back worms. Forage on foot if she is taken by a predator. After three meals, fly through the practice rings and lose the hawk in the ferns. Find the riverbloom and accept its offer to unlock the kingfisher. At the riverside egg, pick a species for your next life. As a kingfisher, hunt two fish in the river to grow into an adult.
 
-Open `Forest Flight - Wildwood.exe` to play on Windows. On Android, sideload the APK from a GitHub Actions preview artifact or a signed GitHub release when available. To edit the game, import `project.godot` in Godot 4 and run the project with F5. The birds and world are built from 3D geometry in Godot.
+Open the Windows executable from the extracted game folder. On Android, sideload the APK from a GitHub Actions preview artifact or a signed GitHub release when available. To edit the game, import `project.godot` in Godot 4 and run the project with F5. The birds and world are built from 3D geometry in Godot.
 
 ## Controls
 
@@ -41,15 +41,15 @@ GitHub Actions builds public releases when a version tag is pushed. The version 
 
 Energy is spent per flap and recovered after landing or catching a fish. Shift uses the same energy per flap as ordinary flight. The sparrow turns quickly, takes frequent low-cost wingbeats, and can start gliding lower. The kingfisher has stronger, less frequent wingbeats and a higher top speed, with wider turns and a lower flight ceiling. The camera follows your flight path unless you pan it.
 
-Walk up to a worm or seed and press E to grab it. The kingfisher grabs fish with a successful strike. You can swallow, drop it for later, or feed a mate or chick. A meal produces a small dropping after digestion. Brake with S to approach a branch, then descend onto it with X and release the controls. You can rest and regain flight energy there.
+Walk up to a worm or seed and press E to grab it. The kingfisher grabs fish with a successful strike. You can swallow, drop it for later, or feed a mate or chick. A meal produces a small dropping after digestion. After fledging, the Food meter turns orange when it is low. At zero you get an eight-second warning before starvation starts draining health. Swallow food to stop the damage. Release Space and hold S or the touch Brake button as you approach a branch or nest. Once you are close and slow enough, landing assist settles you onto the perch. At night, use E or the touch Interact prompt on a quiet perch to sleep and regain flight energy. Press E again or use the flight controls to wake.
 
 ## Nesting and generations
 
 Choose the bird’s sex before hatching. An adult can use F to call for a mate of the same species. Land nearby and press E to court. Share food with J to bond, then choose a nest or perch branch and press E. A female player can lay eggs and stay at the nest to brood while her mate goes for food. A female mate gathers twigs, lays eggs, and broods after the player chooses a nest site.
 
-Bring food to the nest and feed the chicks with J. After two meals a chick takes short practice flights. After three meals it starts looking for food on its own. Once a chick can fly, return to its nest to choose a new generation. Select any unlocked species, including one you played before, and choose the hatchling’s sex. Each new generation needs two meals to grow before it can start a family.
+Bring food to the nest and feed the chicks with J. Hungry chicks beg when a parent comes near. After two meals they take short practice flights. After three meals they forage and leave on their own once they have had time to practice in daylight. Return to their nest to choose a new generation, even after they leave. Mates keep to their own perch before nesting and forage nearby when their chicks need food. Select any unlocked species, including one you played before, and choose the hatchling’s sex. Each new generation needs two meals to grow before it can start a family.
 
-Open the map with M to find blossoms. Inspect one with E and accept its offer to unlock a species for future generations. Make your selection at the next hatch.
+Open the map with M or tap the minimap to see all three evolution flowers. Pink diamonds show flowers you can unlock, and rings show flowers you have already unlocked. Inspect a flower with E and accept its offer to unlock its species for future generations.
 
 ## Water and exploration
 
@@ -61,4 +61,4 @@ The starter route stays in the same place. Beyond it, seeded terrain and trees f
 
 Birch Glens, Pine Ridges, Oldwood Groves, and Willow Banks have different trees and wildlife. Look for scattered birds adding sticks to nests, foraging for seeds and insects, diving for fish, and feeding their broods. Birds respond to calls nearby. You can also pick up food in the wild or hunt fish beyond the starter river.
 
-Goshawks and owls pursue birds in flight. Foxes and martens stalk prey on the ground. Watch for the proximity alert and use cover or put distance between you and the predator. Predators hunt wild birds as well as the player. A hit takes health and energy. Rest on a safe perch with enough food and water to recover health. A fatal hit drops carried food and returns you to your current species’ nest with your story progress and unlocks intact.
+Goshawks lead flying prey during the day. Owls hunt at night while other birds roost. Foxes and martens stalk low birds and hares along dry ground. Hares scatter when you approach. Birds take cover and hunters search briefly when they lose sight of prey. Watch for the proximity alert and use cover or put distance between you and the predator. Predators hunt wild birds as well as the player. A hit takes health and energy. Rest on a safe perch with enough food and water to recover health. A fatal hit drops carried food and returns you to your current species’ nest with your story progress and unlocks intact.

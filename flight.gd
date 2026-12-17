@@ -73,11 +73,15 @@ var droppings: Array[Node3D] = []
 var digest_clock := 0.0
 var alert_clock := 0.0
 var predator_near := ""
+const STARVATION_WARNING := 8.0
+const STARVATION_DAMAGE := 6.0
 var hunger_notice := false
+var empty_food_time := 0.0
 var flight_specs: Dictionary = SPARROW
 var beat_timer := 0.0
 var beat_pose := 0.0
 var gliding := false
+var roosting := false
 var grace := 0.0
 var noticed := false
 var has_fish := false
@@ -173,6 +177,7 @@ func make_bird(species: String, at: Vector3, size: float) -> Node3D:
 
 func _physics_process(delta: float) -> void:
 	elapsed += delta
+	world.update_daylight(elapsed, delta)
 	ecology.simulate(delta, elapsed, player if species == "kingfisher" else null)
 	world.terrain.update(player.position)
 	if not started:
@@ -191,7 +196,7 @@ func _physics_process(delta: float) -> void:
 	recovery_delay = maxf(0.0, recovery_delay - delta)
 	if recovery_delay <= 0 and motion.length() < 2.0 and hunger > 0.40 and hydration > 0.40 and absf(player.position.y - perch_height()) < 0.18:
 		health = minf(100.0, health + delta * 3.2)
-	wildlife.step(delta, elapsed, player.position, life != Life.NESTLING and hit_grace <= 0.0)
+	wildlife.step(delta, elapsed, player.position, life != Life.NESTLING and hit_grace <= 0.0, motion)
 	regional_danger = wildlife.threat
 	regional_predator = wildlife.threat_name
 	if is_instance_valid(wildlife.attacker):
@@ -223,6 +228,9 @@ func _physics_process(delta: float) -> void:
 		if pressed and life == before:
 			ground_interact()
 		update_hunger(delta)
+		if respawn_timer > 0.0:
+			update_hud(delta)
+			return
 		update_water_needs(delta)
 		family.step(delta)
 		update_blooms()
@@ -308,7 +316,7 @@ func feed(delta: float, call: bool) -> void:
 	if forage_phase == Forage.LOST:
 		var stick: Vector2 = game_hud.joystick
 		var direction := Vector3(axis(KEY_D, KEY_A, KEY_RIGHT, KEY_LEFT), 0, -axis(KEY_W, KEY_S, KEY_UP, KEY_DOWN)).limit_length() if stick.is_zero_approx() else Vector3(stick.x, 0, stick.y)
-		player.position += direction * delta * 3.25
+		player.position = slide_off_trunks(player.position, player.position + direction * delta * 3.25)
 		player.position.y = move_toward(player.position.y, perch_height(), delta * 3.3)
 		turn_bird(player, direction, delta, 0.0)
 		for i in range(Ecosystem.FORAGE.size()):
@@ -402,6 +410,16 @@ func fly(delta: float) -> void:
 	fly_step(delta, input_direction, flap_held, diving, boost)
 
 func fly_step(delta: float, input_direction: Vector2, flap_held: bool, diving: bool, boost := false) -> void:
+	if roosting:
+		if not world.night or flap_held or diving or boost or not input_direction.is_zero_approx() or motion.length() > 0.8:
+			roosting = false
+		else:
+			beat_timer = maxf(0.0, beat_timer - delta)
+			beat_pose = 0.0
+			stamina = minf(1.0, stamina + delta * 0.46)
+			player.rotation.x = -0.21
+			player.pose(delta, false, 0.0)
+			return
 	var floor_height := perch_height()
 	var perched: bool = player.position.y <= floor_height + 0.035
 	var horizontal := Vector3(motion.x, 0, motion.z)
@@ -458,15 +476,22 @@ func fly_step(delta: float, input_direction: Vector2, flap_held: bool, diving: b
 		horizontal = horizontal.move_toward(horizontal.limit_length(limit), delta * 37.0)
 	motion.x = horizontal.x
 	motion.z = horizontal.z
-	player.position += motion * delta
-	avoid_trunks()
+	var previous := player.position
+	player.position = slide_off_trunks(previous, previous + motion * delta)
+	var landed := not flap_held and not boost_active and not perched and try_landing(previous, brake, diving)
+	if landed:
+		motion = Vector3.ZERO
 	player.position.x = clampf(player.position.x, -Terrain.BOUNDS, Terrain.BOUNDS)
 	player.position.z = clampf(player.position.z, -Terrain.BOUNDS, Terrain.BOUNDS)
 	var ceiling: float = world.ground_at(player.position) - 0.22 + float(flight_specs.ceiling)
-	player.position.y = clampf(player.position.y, perch_height(), ceiling)
+	var surface := perch_height()
+	if player.position.y <= surface and motion.y < 0.0:
+		motion.y = 0.0
+		landed = true
+	player.position.y = clampf(player.position.y, surface, ceiling)
 	if player.position.y >= ceiling:
 		motion.y = minf(motion.y, 0.0)
-	var airborne := not perched or flapped
+	var airborne := (not perched and not landed) or flapped
 	gliding = gliding and airborne
 	turn_bird(player, facing, delta, -steer * 0.43 if airborne else 0.0)
 	player.rotation.x = lerpf(player.rotation.x, clampf(motion.y * 0.042, -0.55, 0.40), minf(1.0, delta * 5.0))
@@ -485,7 +510,7 @@ func paddle_step(delta: float, horizontal: Vector3, throttle: float, brake: floa
 	boost_active = false
 	var speed := horizontal.lerp(facing * (1.0 + throttle * 2.1 - brake * 1.1), 1.0 - exp(-delta * 4.5))
 	motion = speed
-	player.position += (motion + world.current_at(player.position)) * delta
+	player.position = slide_off_trunks(player.position, player.position + (motion + world.current_at(player.position)) * delta)
 	player.position.y = 0.18 if over_channel(player.position) else world.ground_at(player.position)
 	turn_bird(player, facing, delta, 0.0)
 	player.flight_pose(true, false, true, 0.0)
@@ -500,7 +525,7 @@ func swim_step(delta: float, horizontal: Vector3, rise: bool, dive: bool, thrott
 	if not over_channel(next) and next.y < 0.34:
 		next = world.bank_point(next, -0.20)
 	next.y = maxf(next.y, -2.54)
-	player.position = next
+	player.position = slide_off_trunks(player.position, next)
 	turn_bird(player, facing, delta, 0.0)
 	player.rotation.x = lerpf(player.rotation.x, clampf(motion.y * 0.09, -0.48, 0.45), delta * 6.0)
 	player.flight_pose(true, false, true, 0.0)
@@ -508,34 +533,100 @@ func swim_step(delta: float, horizontal: Vector3, rise: bool, dive: bool, thrott
 func can_glide(speed: float) -> bool:
 	return player.position.y - (world.ground_at(player.position) - 0.22) >= float(flight_specs.glide_height) and speed >= float(flight_specs.glide_speed)
 
+func perch_sites(at: Vector3) -> PackedVector3Array:
+	var sites: PackedVector3Array = world.branches_near(at)
+	sites.append(Woodland.HOME + Vector3.UP * 0.33)
+	sites.append(Woodland.NEW_NEST + Vector3.UP * 0.33)
+	if family.home.is_finite():
+		sites.append(family.home)
+	if lineage_nest.is_finite():
+		sites.append(lineage_nest)
+	return sites
+
 func perch_height() -> float:
 	var at := player.position
-	if over_channel(at):
-		return -2.54 if species == "kingfisher" else 0.18
-	for nest in [Woodland.HOME, Woodland.NEW_NEST]:
-		if Vector2(at.x - nest.x, at.z - nest.z).length_squared() < 1.04:
-			return nest.y + 0.33
-	var branch: Vector3 = world.branch_at(at)
-	if branch.is_finite():
-		return branch.y
-	return world.ground_at(at)
+	var surface: float = (-2.54 if species == "kingfisher" else 0.18) if over_channel(at) else world.ground_at(at)
+	for site in perch_sites(at):
+		var horizontal := Vector2(site.x - at.x, site.z - at.z)
+		if horizontal.length_squared() <= 0.72 and at.y >= site.y - 0.045 and at.y < site.y + 0.19:
+			surface = maxf(surface, site.y)
+	return surface
+
+func try_landing(previous: Vector3, brake: float, diving: bool) -> bool:
+	var at := player.position
+	var braking := brake > 0.24
+	var speed := Vector2(motion.x, motion.z).length()
+	if motion.y > (0.35 if braking else 0.0) or speed > (12.0 if braking else 6.5) or (diving and not braking):
+		return false
+	var best := INF
+	var landing := Vector3.INF
+	var reach := 1.58 if braking else 0.78
+	var position_xz := Vector2(at.x, at.z)
+	var incoming := Vector2(at.x - previous.x, at.z - previous.z)
+	for site in perch_sites(at):
+		var gap := previous.y - site.y
+		if gap < (-0.32 if braking else -0.025) or at.y - site.y > (1.18 if braking else 0.10):
+			continue
+		var offset := Vector2(site.x, site.z) - position_xz
+		var distance := offset.length()
+		if distance > reach or (not braking and incoming.dot(offset) < -0.065):
+			continue
+		var cost := distance + absf(at.y - site.y) * 0.50
+		if cost < best:
+			landing = site
+			best = cost
+	if not landing.is_finite():
+		return false
+	var incoming_motion := motion
+	var snapped := slide_off_trunks(at, landing)
+	if snapped.distance_to(landing) > 0.07:
+		motion = incoming_motion
+		return false
+	player.position = snapped
+	return true
 
 func axis(positive: Key, negative: Key, other_positive: Key, other_negative: Key) -> float:
 	return float(Input.is_physical_key_pressed(positive) or Input.is_physical_key_pressed(other_positive)) - float(Input.is_physical_key_pressed(negative) or Input.is_physical_key_pressed(other_negative))
 
-func avoid_trunks() -> void:
-	var at := player.position
-	for trunk in world.trunks_near(at):
-		if at.y > trunk.y or absf(at.z - trunk.z) > 0.78 or absf(at.x - trunk.x) > 0.78:
-			continue
-		var offset := Vector2(at.x - trunk.x, at.z - trunk.z)
-		if offset.length_squared() > 0.54:
-			continue
-		var safe := offset.normalized() * 0.75 if offset.length_squared() > 0.0001 else Vector2(0.75, 0)
-		player.position.x = trunk.x + safe.x
-		player.position.z = trunk.z + safe.y
-		motion *= 0.35
-		return
+func slide_off_trunks(from: Vector3, to: Vector3) -> Vector3:
+	var trunks: PackedVector3Array = world.trunks_near(from)
+	var at := from
+	var travel := to - from
+	var radius := 0.81 * lerpf(0.81, 1.08, clampf(player.scale.x, 0.0, 1.0))
+	# Sweep the bird's body and keep the remaining motion along the trunk.
+	for _slide in range(3):
+		var planar := Vector2(travel.x, travel.z)
+		var length_squared := planar.length_squared()
+		var first := 1.0
+		var contact := Vector2.ZERO
+		var depth := 0.0
+		for trunk in trunks:
+			if minf(at.y, at.y + travel.y) > trunk.y + 0.24:
+				continue
+			var offset := Vector2(at.x - trunk.x, at.z - trunk.z)
+			var penetration := offset.length_squared() - radius * radius
+			var time := 0.0
+			if penetration >= 0.0:
+				var toward := offset.dot(planar)
+				var discriminant := toward * toward - length_squared * penetration
+				if toward >= 0.0 or discriminant < 0.0 or length_squared < 0.000001:
+					continue
+				time = (-toward - sqrt(discriminant)) / length_squared
+			if time >= first or at.y + travel.y * time > trunk.y + 0.24:
+				continue
+			first = time
+			contact = (offset + planar * time).normalized()
+			if contact.is_zero_approx():
+				contact = -planar.normalized() if length_squared > 0.000001 else Vector2.RIGHT
+			depth = maxf(0.0, radius - offset.length()) if penetration < 0.0 else 0.0
+		if contact.is_zero_approx():
+			return at + travel
+		var normal := Vector3(contact.x, 0.0, contact.y)
+		at += travel * first + normal * (depth + 0.008)
+		travel *= 1.0 - first
+		travel -= normal * minf(0.0, travel.dot(normal))
+		motion -= normal * minf(0.0, motion.dot(normal))
+	return at
 
 func advance_mission(delta: float, use: bool) -> void:
 	match life:
@@ -633,22 +724,30 @@ func update_water_danger(delta: float) -> void:
 func take_predator_hit(amount: float, source: String) -> bool:
 	if hit_grace > 0.0 or respawn_timer > 0.0:
 		return false
+	roosting = false
 	health = maxf(0.0, health - amount)
 	hit_grace = 2.8
 	recovery_delay = 8.0
 	stamina = maxf(0.14, stamina - 0.21)
 	last_threat = source
 	if health <= 0.0:
-		if not carried_food.is_empty():
-			choose_food_action(1)
-		respawn_timer = 2.3
-		player.hide()
-		show_message("The %s killed you. Returning to your nest…" % source)
+		begin_respawn("The %s killed you. Returning to your nest…" % source)
 	else:
 		show_message("A %s struck. Health %d%%" % [source, roundi(health)])
 	return true
 
+func begin_respawn(message: String) -> void:
+	roosting = false
+	if not carried_food.is_empty():
+		choose_food_action(1)
+	respawn_timer = 2.3
+	player.hide()
+	show_message(message)
+
 func return_to_nest() -> void:
+	roosting = false
+	empty_food_time = 0.0
+	hunger_notice = false
 	var home := species_nest()
 	player.position = home + Vector3.UP * 0.35
 	player.visible = not first_person
@@ -691,11 +790,27 @@ func update_hunger(delta: float) -> void:
 	hunger = maxf(0.0, hunger - rate * delta)
 	if hunger > 0.32:
 		hunger_notice = false
-	elif not hunger_notice:
+	elif not hunger_notice and hunger > 0.0:
 		hunger_notice = true
-		show_message("Hungry. Hunt fish in the river." if species == "kingfisher" else "Hungry. Look for seeds and worms on the forest floor.")
-	if hunger <= 0.0:
-		stamina = move_toward(stamina, 0.0, delta * 0.029)
+		show_message("Low food. Catch and swallow a fish soon." if species == "kingfisher" else "Low food. Find and swallow seeds or worms soon.")
+	if hunger > 0.0:
+		empty_food_time = 0.0
+		return
+	stamina = move_toward(stamina, 0.0, delta * 0.029)
+	if empty_food_time == 0.0:
+		roosting = false
+		show_message("Out of food. Swallow a meal before your health starts dropping.")
+		chirp(306.0, 0.24)
+	var before := empty_food_time
+	empty_food_time += delta
+	var damage_time := minf(delta, maxf(0.0, empty_food_time - STARVATION_WARNING))
+	if damage_time <= 0.0:
+		return
+	if before < STARVATION_WARNING:
+		show_message("Starving. Eat now to stop losing health.")
+	health = maxf(0.0, health - STARVATION_DAMAGE * damage_time)
+	if health <= 0.0:
+		begin_respawn("You starved. Returning to your nest…")
 
 func use_species_skill() -> void:
 	if life == Life.NESTLING or skill_cooldown > 0.0:
@@ -709,7 +824,7 @@ func use_species_skill() -> void:
 	elif species == "woodpecker":
 		var perch: Vector3 = world.branch_at(player.position, 3.0)
 		if perch.is_finite():
-			player.position = perch + Vector3.UP * 0.05
+			player.position = slide_off_trunks(player.position, perch + Vector3.UP * 0.05)
 			motion = Vector3.ZERO
 			show_message("Bark grip. Rest here to recover your energy.")
 		else:
@@ -736,6 +851,10 @@ func bird_call() -> void:
 		show_message("A %s answered from the woods." % reply if not reply.is_empty() else "No bird answered nearby.")
 
 func ground_interact() -> void:
+	if roosting:
+		roosting = false
+		show_message("Awake.")
+		return
 	if life == Life.FLOWER and player.position.distance_to(Woodland.BLOOM) < 3.8:
 		return
 	if life >= Life.KINGFISHER:
@@ -783,6 +902,8 @@ func ground_interact() -> void:
 		chirp(1050, 0.34)
 		show_message("Bond 1. Carry food to your mate and use Feed to share it.")
 		return
+	if (not is_instance_valid(mate) or mate_bond < 2 or family.home.is_finite()) and try_roost():
+		return
 	if not is_instance_valid(mate):
 		return
 	if mate_bond < 2:
@@ -793,13 +914,25 @@ func ground_interact() -> void:
 		if player_sex == "Female" and family.home.is_finite() and player.position.distance_to(family.home) < 2.3 and not clutch.is_empty():
 			show_message("Settle here to incubate your eggs.")
 		return
-	var perch: Vector3 = world.branch_at(player.position)
+	var perch: Vector3 = world.branch_at(player.position, 0.85)
 	var nest := species_nest()
 	if not perch.is_finite() and player.position.distance_to(nest) > 2.1:
 		show_message("Settle on a branch or return to your nest before laying eggs.")
 		return
 	var site := perch if perch.is_finite() else nest
 	family.pick_site(site)
+
+func try_roost() -> bool:
+	if not world.night or motion.length() > 0.9 or regional_danger > 0.3 or danger > 0.18:
+		return false
+	var at := player.position
+	for site in perch_sites(at):
+		if at.distance_squared_to(site) < 0.77 and absf(at.y - site.y) < 0.15:
+			roosting = true
+			motion = Vector3.ZERO
+			show_message("Roosting. Press E or move to wake up.")
+			return true
+	return false
 
 func carry_food(kind: String) -> void:
 	carried_food = kind
@@ -836,6 +969,7 @@ func choose_food_action(action: int) -> void:
 			var food := carried_food
 			clear_food()
 			hunger = minf(1.0, hunger + (0.55 if food == "fish" else 0.33))
+			empty_food_time = 0.0
 			stamina = minf(1.0, stamina + 0.18)
 			digest_clock = 13.0 + fposmod(elapsed, 9.0)
 			if life == Life.NESTLING:
@@ -872,12 +1006,12 @@ func feed_carried_food() -> void:
 		show_message("You fed a chick.")
 		family.feed_chick(chick)
 		return
-	if is_instance_valid(mate) and mate.position.distance_to(player.position) <= 4.6:
+	if is_instance_valid(mate) and mate_bond == 1 and mate.position.distance_to(player.position) <= 4.6:
 		clear_food()
 		mate_bond = 2
 		show_message("Bond 2. Land at a nest or perch branch and press E to nest together.")
 	else:
-		show_message("Get closer to your mate or a chick to feed it.")
+		show_message("Get closer to a chick to feed it." if mate_bond >= 2 else "Get closer to your mate to share food.")
 
 func species_nest() -> Vector3:
 	if lineage_nest.is_finite():
@@ -1001,13 +1135,15 @@ func accept_bloom(kind: String) -> void:
 			show_message("%s unlocked for future hatchlings." % kind.capitalize())
 
 func bloom_markers() -> Array[Dictionary]:
-	var result: Array[Dictionary] = []
-	if life == Life.FLOWER:
-		result.append({"kind": "kingfisher", "position": Woodland.BLOOM})
-	elif life >= Life.KINGFISHER:
-		for kind in world.evolution_blooms:
-			if not unlocked_species.has(kind):
-				result.append({"kind": kind, "position": world.evolution_blooms[kind].position})
+	var result: Array[Dictionary] = [
+		{"kind": "kingfisher", "position": Woodland.BLOOM, "unlocked": unlocked_species.has("kingfisher")}
+	]
+	for kind in world.evolution_blooms:
+		result.append({
+			"kind": kind,
+			"position": world.evolution_blooms[kind].position,
+			"unlocked": unlocked_species.has(kind),
+		})
 	return result
 
 func update_digestion(delta: float) -> void:

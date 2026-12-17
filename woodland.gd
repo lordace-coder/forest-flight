@@ -19,6 +19,11 @@ var waymarks: Array[Node3D] = []
 var trunks: Array[Vector3] = []
 var perches: Array[Vector3] = []
 var terrain: Node3D
+var night := false
+var sun: DirectionalLight3D
+var sky_environment: Environment
+var sky_material: ProceduralSkyMaterial
+var sky_clock := 0.0
 
 func build() -> void:
 	rng.seed = 73045
@@ -60,7 +65,10 @@ func make_sky() -> void:
 	var env := world.environment
 	env.background_mode = Environment.BG_SKY
 	env.sky = Sky.new()
-	var sky_material := ProceduralSkyMaterial.new()
+	sky_environment = env
+	sky_material = ProceduralSkyMaterial.new()
+	sky_material.sun_angle_max = 1.6
+	sky_material.sun_curve = 0.22
 	sky_material.sky_top_color = Color("4f91bd")
 	sky_material.sky_horizon_color = Color("e4efd6")
 	sky_material.ground_horizon_color = Color("c7dfb4")
@@ -73,7 +81,7 @@ func make_sky() -> void:
 	env.fog_light_color = Color("b4d6bf")
 	env.fog_density = 0.0048
 	add_child(world)
-	var sun := DirectionalLight3D.new()
+	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-47, -36, 0)
 	sun.light_color = Color("fff0d3")
 	sun.light_energy = 0.92
@@ -85,6 +93,28 @@ func make_sky() -> void:
 		for l in range(3):
 			var cloud := Model.ellipsoid(self, spot + Vector3(l * 9, sin(l) * 1.6, 0), Vector3(19 + l * 5, 4.5 + l * 0.8, 8.5), Color("f5f4df"))
 			cloud.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+func update_daylight(time: float, delta: float) -> void:
+	sky_clock -= delta
+	if sky_clock > 0.0:
+		return
+	sky_clock = 0.18
+	var orbit := fposmod(time / 480.0 + 0.235, 1.0) * TAU
+	var height := sin(orbit)
+	night = height < -0.10
+	var daylight := smoothstep(-0.20, 0.32, height)
+	var twilight := (1.0 - smoothstep(0.0, 0.45, absf(height))) * 0.74
+	var direction := Vector3(cos(orbit) * 0.87, height, -0.49).normalized()
+	sun.look_at(sun.position - direction)
+	sun.light_energy = 1.03 * smoothstep(0.0, 0.39, height)
+	sun.light_color = Color("fff2d8").lerp(Color("ffc287"), twilight)
+	sky_material.sky_top_color = Color("152342").lerp(Color("4f91bd"), daylight)
+	sky_material.sky_horizon_color = Color("414e68").lerp(Color("e4efd6"), daylight).lerp(Color("e6a17d"), twilight)
+	sky_material.ground_horizon_color = sky_material.sky_horizon_color
+	sky_material.ground_bottom_color = Color("151e2c").lerp(Color("56774c"), daylight)
+	sky_environment.fog_light_color = Color("313e58").lerp(Color("b4d6bf"), daylight)
+	sky_environment.ambient_light_color = Color("9cb8ec").lerp(Color("e5f2ff"), daylight)
+	sky_environment.ambient_light_energy = lerpf(0.32, 0.51, daylight)
 
 func river_center(z: float) -> float:
 	var bends := smoothstep(173.0, 325.0, absf(z))
@@ -258,12 +288,15 @@ func stick(from: Vector3, to: Vector3, root_radius: float, tip_radius: float, pa
 	var mesh := Model.piece(self if parent == null else parent, trunk, (from + to) * 0.5, Color("685442"))
 	mesh.quaternion = Quaternion(Vector3.UP, (to - from).normalized())
 
+func branches_near(at: Vector3) -> PackedVector3Array:
+	var sites := PackedVector3Array(perches)
+	sites.append_array(terrain.nearby(at, "perches"))
+	return sites
+
 func branch_at(at: Vector3, tolerance := 0.6) -> Vector3:
 	var nearest := Vector3.INF
 	var distance := tolerance
-	var sites := PackedVector3Array(perches)
-	sites.append_array(terrain.nearby(at, "perches"))
-	for perch in sites:
+	for perch in branches_near(at):
 		if at.y < perch.y - 0.11:
 			continue
 		var gap := at.distance_to(perch)

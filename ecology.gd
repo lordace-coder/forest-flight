@@ -157,6 +157,25 @@ func simulate(delta: float, time: float, hunter: Node3D = null) -> void:
 		var glen := Vector3(-37.0 + (i % 3) * 30, 0, -19.0 - floorf(i / 3.0) * 58)
 		var angle := time * 0.34 + i * 2.1
 		var target := glen + Vector3(cos(angle) * 10, 1.0 + 10.2 * pow(maxf(0, sin(angle)), 2.0), sin(angle) * 14)
+		if water.night:
+			if not bird.has_meta("roost"):
+				var roost: Vector3 = glen + Vector3(0, 0, 5)
+				roost.y = water.ground_at(roost) + 0.03
+				var nearest := 16.0
+				for perch: Vector3 in water.branches_near(roost):
+					var distance := perch.distance_to(roost)
+					if distance < nearest:
+						nearest = distance
+						bird.set_meta("roost", perch)
+				if not bird.has_meta("roost"):
+					bird.set_meta("roost", roost)
+			var roost: Vector3 = bird.get_meta("roost")
+			move_bird(bird, roost, 6.5, delta)
+			if bird.position.distance_squared_to(roost) < 0.05:
+				bird.pose(delta, false, 0.0)
+				bird.rotation.x = -0.17
+			continue
+		bird.rotation.x = 0.0
 		if i < 2:
 			var seed_index := i * 11 + posmod(floori(time / 16.0), 11)
 			var meal := seeds[seed_index]
@@ -179,12 +198,19 @@ func simulate(delta: float, time: float, hunter: Node3D = null) -> void:
 			var escape := (bird.position - kite.position).normalized()
 			target = bird.position + escape * 10.0 + Vector3.UP * 3.1
 		move_bird(bird, target, 5.7, delta)
-	move_bird(kite, hunt, 12.6, delta)
+	if water.night:
+		hunt = Vector3(43, 5.6, -125)
+	move_bird(kite, hunt, 8.0 if water.night else 12.6, delta)
+	if water.night and kite.position.distance_squared_to(hunt) < 0.05:
+		kite.pose(delta, false, 0.0)
 	for prospect in prospects:
 		if prospect.get_meta("bonded", false):
 			continue
 		var perch: Vector3 = prospect.get_meta("perch")
-		move_bird(prospect, perch + Vector3(sin(time * 0.8 + perch.x) * 0.82, 0, cos(time * 0.8 + perch.z) * 0.69), 1.7, delta)
+		var wander := Vector3(sin(time * 0.8 + perch.x) * 0.82, 0, cos(time * 0.8 + perch.z) * 0.69)
+		move_bird(prospect, perch if water.night else perch + wander, 1.7, delta)
+		if water.night:
+			prospect.pose(delta, false, 0.0)
 
 func move_bird(bird: Node3D, target: Vector3, speed: float, delta: float) -> void:
 	var heading := target - bird.position

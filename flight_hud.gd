@@ -357,8 +357,8 @@ func option_button(rect: Rect2, label: String, active: bool, vertical := 5) -> v
 
 func draw_control_guide() -> void:
 	words("Controls", Vector2(640, 183), 29, IVORY, true)
-	var keyboard := ["W / A / S / D    Steer and brake", "Space    Flap or surface", "Shift / X    Boost / dive", "Q    Species ability", "E / F    Interact / call", "G / B / J    Swallow / drop / feed", "V / C    View / recenter", "M    World map", "P    Leave a dropping after eating"]
-	var touch := ["Left stick    Steer and brake", "Flap button    Flap or surface", "Boost / Dive    Change speed", "Star button    Species ability", "Bottom prompt / bird    Interact / call", "Food buttons    Swallow / drop / feed", "Camera / drag view    Switch / pan", "Minimap    World map", "Pause    Settings and controls"]
+	var keyboard := ["W / A / S / D    Steer / brake to perch", "Space    Flap or surface", "Shift / X    Boost / dive", "Q    Species ability", "E / F    Interact / call", "G / B / J    Swallow / drop / feed", "V / C    View / recenter", "M    World map", "P    Leave a dropping after eating"]
+	var touch := ["Left stick / Brake    Steer / perch", "Flap button    Flap or surface", "Boost / Dive    Change speed", "Star button    Species ability", "Bottom prompt / bird    Interact / call", "Food buttons    Swallow / drop / feed", "Camera / drag view    Switch / pan", "Minimap    World map", "Pause    Settings and controls"]
 	words("Keyboard", Vector2(392, 232), 18, GOLD)
 	words("Touch", Vector2(650, 232), 18, GOLD)
 	for i in range(keyboard.size()):
@@ -386,13 +386,21 @@ func draw_world_map() -> void:
 		last = point
 	for marker: Dictionary in game.bloom_markers():
 		var point := map_projection(marker.position)
-		diamond(point, 7.0, BLOOM_INK)
+		draw_bloom_marker(point, marker.unlocked, 8.0)
 		var label: String = marker.kind.capitalize()
-		words(label, point + Vector2(0, -12), 13, IVORY, true)
+		words(label, point + Vector2(0, -13), 14, PALE if marker.unlocked else IVORY, true)
 	var player := map_projection(game.player.position)
 	draw_circle(player, 5.5, IVORY, true, -1.0, true)
 	draw_circle(player, 8.0, Color("342d1f"), false, 2.0, true)
-	words("North ↑   ·   Pink diamonds: species blooms   ·   White dot: you", Vector2(640, 563), 15, PALE, true)
+	words("Pink: evolution flowers   ·   Ring: unlocked flower   ·   White dot: you", Vector2(640, 563), 15, PALE, true)
+
+func draw_bloom_marker(at: Vector2, unlocked: bool, size: float) -> void:
+	if unlocked:
+		draw_circle(at, size, Color("25362f"), true, -1, true)
+		draw_circle(at, size - 1.25, Color("ecd2e8"), false, 2.2, true)
+	else:
+		diamond(at, size + 1.5, Color("3e233d"))
+		diamond(at, size, BLOOM_INK)
 
 func draw_danger_alert() -> void:
 	if game.predator_near.is_empty() or game.respawn_timer > 0.0:
@@ -428,8 +436,14 @@ func draw_status() -> void:
 	bar(Vector2(59, 165), 97.0, energy)
 	draw_circle(Vector2(183, 158), 7.0, GOLD, true, -1, true)
 	line(Vector2(182, 151), Vector2(186, 148), GOLD, 2.0)
-	words("Food %d%%" % roundi(food), Vector2(195, 156), 14, IVORY)
-	bar(Vector2(195, 165), 83.0, food)
+	var food_color := Color("ffab92") if food <= 32.0 else IVORY
+	var food_label := "Food %d%%" % roundi(food)
+	if game.empty_food_time >= game.STARVATION_WARNING:
+		food_label = "Starving"
+	elif game.empty_food_time > 0.0:
+		food_label = "No food"
+	words(food_label, Vector2(195, 156), 14, food_color)
+	bar(Vector2(195, 165), 83.0, food, Color("fa9879") if food <= 32.0 else GOLD)
 	line(Vector2(291, 147), Vector2(291, 171), Color("93b078"), 1.0)
 	poly([Vector2(308, 165), Vector2(319, 151), Vector2(329, 165)], IVORY, 2.2)
 	words("Alt %.1f m" % game.player.position.y, Vector2(336, 165), 14, IVORY)
@@ -439,8 +453,10 @@ func draw_status() -> void:
 		if game.wetness > 0.16:
 			status += "  ·  Wet %d%%" % roundi(game.wetness * 100.0)
 		words(status, Vector2(197, 222), 13, Color("c4e7db"), true)
-	if game.health < 99.5 or game.regional_danger > 0.19 or game.danger > 0.19:
+	if game.empty_food_time > 0.0 or game.health < 99.5 or game.regional_danger > 0.19 or game.danger > 0.19:
 		var status := "Health %d%%" % roundi(game.health)
+		if game.empty_food_time > 0.0 and game.empty_food_time < game.STARVATION_WARNING:
+			status = "Health loss in %ds" % ceili(game.STARVATION_WARNING - game.empty_food_time)
 		panel(Rect2(302, 201, 119, 32), 12, Color("452e27ed"), Color("c79072"))
 		words(status, Vector2(362, 222), 13, Color("ffd2b3"), true)
 
@@ -506,7 +522,7 @@ func draw_map() -> void:
 		var bloom: Vector3 = marker.position
 		var offset := Vector2(bloom.x - player.x, bloom.z - player.z)
 		if offset.length() <= 62.0:
-			diamond(MAP + offset * map_scale, 5.7, BLOOM_INK)
+			draw_bloom_marker(MAP + offset * map_scale, marker.unlocked, 5.7)
 	var direction := Vector2(game.facing.x, game.facing.z).normalized()
 	var tangent := direction.orthogonal()
 	draw_colored_polygon(PackedVector2Array([MAP + direction * 14, MAP - direction * 10 + tangent * 10, MAP - direction * 5, MAP - direction * 10 - tangent * 10]), IVORY)
@@ -625,9 +641,9 @@ func words(value: String, at: Vector2, font_size: int, color: Color, center := f
 	draw_string(font, origin + Vector2(0, 2), value, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color("13251bd0"))
 	draw_string(font, origin, value, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, color)
 
-func bar(at: Vector2, width: float, value: float) -> void:
+func bar(at: Vector2, width: float, value: float, fill := GOLD) -> void:
 	line(at, at + Vector2(width, 0), Color("53664a"), 5.8)
-	line(at, at + Vector2(width * value / 100.0, 0), GOLD, 5.3)
+	line(at, at + Vector2(width * value / 100.0, 0), fill, 5.3)
 	line(at - Vector2(0, 1.1), at + Vector2(width * value / 100.0, -1.1), IVORY, 1.1)
 
 func wing(at: Vector2, size_factor: float, tint: Color) -> void:
