@@ -4,7 +4,13 @@ on:
   push:
     tags:
       - 'v*'
+      - '!v*-preview.*'
   workflow_dispatch:
+    inputs:
+      publish_preview:
+        description: Publish a separate GitHub prerelease signed with a temporary Android key
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -164,7 +170,7 @@ jobs:
           EOF
 
   publish:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.publish_preview)
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -173,7 +179,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: Forest-Flight-Release
+          name: ${{ github.event_name == 'push' && 'Forest-Flight-Release' || 'Forest-Flight-Preview' }}
           path: packages
 
       - name: Publish GitHub release
@@ -182,8 +188,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          shopt -s nullglob
+          apks=(packages/*.apk)
+          windows=(packages/*.zip)
+          [[ ${#apks[@]} == 1 && ${#windows[@]} == 1 ]]
+          assets=("${apks[0]}" "${windows[0]}" "packages/GODOT-NOTICES.txt" "packages/SHA256SUMS.txt")
+          if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
+            [[ "${apks[0]}" =~ -v([0-9]+\.[0-9]+\.[0-9]+)-Android-Preview\.apk$ ]]
+            version="${BASH_REMATCH[1]}"
+            tag="v$version-preview.$GITHUB_RUN_NUMBER"
+            gh release create "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+              --title "Forest Flight v$version — Wildwood Preview $GITHUB_RUN_NUMBER" \
+              --notes 'Android ARM64/ARMv7 preview and Windows x64 ZIP, built and verified by GitHub Actions. The Android preview uses a separate package and a temporary signing key. To install a newer preview, uninstall the previous preview first. The Android game shows touch controls by default and enables ETC2/ASTC texture imports.'
+            exit 0
+          fi
           version="${GITHUB_REF_NAME#v}"
-          assets=("packages/Forest-Flight-Wildwood-v$version-Android.apk" "packages/Forest-Flight-Wildwood-v$version-Windows-x64.zip" "packages/GODOT-NOTICES.txt" "packages/SHA256SUMS.txt")
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo 'This tag already has a release. Create a new version to replace its binaries.'
             exit 1
