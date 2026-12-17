@@ -1,0 +1,189 @@
+extends Node3D
+
+const Habitats = preload("res://habitats.gd")
+const TILE := 112.0
+const GRID := 14
+const RADIUS := 2
+const DISTANT_RADIUS := 4
+const SEED := 148921
+const BOUNDS := 960.0
+
+var world: Node3D
+var active := {}
+var wanted: Array[Vector2i] = []
+var center := Vector2i(9999, 9999)
+var material: ShaderMaterial
+var pine: CylinderMesh
+var bark: CylinderMesh
+var broadleaf: SphereMesh
+
+func start(woodland: Node3D, at: Vector3) -> void:
+	world = woodland
+	material = ShaderMaterial.new()
+	material.shader = preload("res://ground.gdshader")
+	material.set_shader_parameter("ponds", PackedVector3Array(world.PONDS))
+	pine = CylinderMesh.new()
+	pine.top_radius = 0.02
+	pine.bottom_radius = 1.0
+	pine.height = 1.0
+	pine.radial_segments = 6
+	pine.rings = 1
+	bark = CylinderMesh.new()
+	bark.top_radius = 0.20
+	bark.bottom_radius = 0.46
+	bark.radial_segments = 5
+	bark.height = 1.0
+	bark.rings = 1
+	broadleaf = SphereMesh.new()
+	broadleaf.radial_segments = 8
+	broadleaf.rings = 4
+	refresh(at)
+	for i in range(12):
+		build_tile(wanted.pop_front())
+
+func refresh(at: Vector3) -> void:
+	var next := Vector2i(floori(at.x / TILE), floori(at.z / TILE))
+	if next == center:
+		return
+	center = next
+	wanted.clear()
+	for key in active.keys():
+		if tile_distance(key) > DISTANT_RADIUS:
+			active[key].queue_free()
+			active.erase(key)
+	for radius in range(DISTANT_RADIUS + 1):
+		for z in range(-radius, radius + 1):
+			for x in range(-radius, radius + 1):
+				var key := center + Vector2i(x, z)
+				if maxi(absi(x), absi(z)) == radius:
+					if not active.has(key) or (radius <= RADIUS and not active[key].get_meta("detail")):
+						wanted.append(key)
+
+func tile_distance(key: Vector2i) -> int:
+	return maxi(absi(key.x - center.x), absi(key.y - center.y))
+
+func update(at: Vector3) -> void:
+	refresh(at)
+	if not wanted.is_empty():
+		build_tile(wanted.pop_front())
+
+func height_at(x: float, z: float) -> float:
+	var distance := Vector2(x, z + 52.0).length()
+	var outside := smoothstep(137.0, 275.0, distance)
+	var water_keepout: float = smoothstep(7.0, 38.0, world.shore_gap(Vector3(x, 0, z)))
+	var hills := 4.5 + 4.3 * sin(x * 0.017 + z * 0.008) * cos(z * 0.021) + 6.3 * pow(maxf(0.0, cos(x * 0.009 - z * 0.009)), 3.0)
+	var ridge := pow(maxf(0.0, sin(x * 0.006) * cos(z * 0.005)), 2.0) * 23.0
+	return -0.15 + (hills + ridge) * outside * water_keepout
+
+func habitat_at(at: Vector3) -> Habitats.Kind:
+	if absf(at.x) < 138.0 and at.z > -212.0 and at.z < 48.0:
+		return Habitats.Kind.STARTER
+	if world.shore_gap(at) < 25.0:
+		return Habitats.Kind.WILLOW
+	if at.x < -65.0 and sin(at.z * 0.006 + at.x * 0.004) < 0.29:
+		return Habitats.Kind.BIRCH
+	if height_at(at.x, at.z) > 12.6 or at.z < -480.0:
+		return Habitats.Kind.PINE
+	return Habitats.Kind.OLDWOOD
+
+func build_tile(key: Vector2i) -> void:
+	var detailed := tile_distance(key) <= RADIUS
+	if active.has(key):
+		active[key].queue_free()
+	var tile := Node3D.new()
+	tile.set_meta("detail", detailed)
+	add_child(tile)
+	active[key] = tile
+	var corner := Vector2(key) * TILE
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var grid := GRID if detailed else 7
+	var points := PackedVector3Array()
+	var normals := PackedVector3Array()
+	for row in range(grid + 1):
+		for col in range(grid + 1):
+			var at := corner + Vector2(col, row) * (TILE / grid)
+			var height := height_at(at.x, at.y)
+			if detailed and (row in [0, grid] or col in [0, grid]) and (row + col) % 2 == 1:
+				# Match the coarser neighbor's edge to avoid cracks between detail levels.
+				var edge := (Vector2.RIGHT if row in [0, grid] else Vector2.DOWN) * (TILE / grid)
+				height = (height_at(at.x - edge.x, at.y - edge.y) + height_at(at.x + edge.x, at.y + edge.y)) * 0.5
+			points.append(Vector3(at.x, height, at.y))
+			normals.append(Vector3(height_at(at.x - 0.8, at.y) - height_at(at.x + 0.8, at.y), 1.6, height_at(at.x, at.y - 0.8) - height_at(at.x, at.y + 0.8)).normalized())
+	for row in range(grid):
+		for col in range(grid):
+			var index := row * (grid + 1) + col
+			for offset in [0, 1, grid + 1, 1, grid + 2, grid + 1]:
+				surface.set_normal(normals[index + offset])
+				surface.add_vertex(points[index + offset])
+	var ground := MeshInstance3D.new()
+	ground.mesh = surface.commit()
+	ground.material_override = material
+	tile.add_child(ground)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(hash(Vector3i(key.x, key.y, SEED)))
+	var trunks: Array[Transform3D] = []
+	var crowns: Array[Transform3D] = []
+	var leaves: Array[Transform3D] = []
+	var local_trunks := PackedVector3Array()
+	var local_perches := PackedVector3Array()
+	var mid := corner + Vector2.ONE * TILE * 0.5
+	var habitat := habitat_at(Vector3(mid.x, 0, mid.y))
+	var density := 51 if habitat == Habitats.Kind.PINE else (32 if habitat == Habitats.Kind.BIRCH else 40)
+	if not detailed:
+		density /= 3
+	for i in range(density):
+		var at := corner + Vector2(rng.randf_range(2.0, TILE - 2.0), rng.randf_range(2.0, TILE - 2.0))
+		if (absf(at.x) < 174.0 and at.y > -243.0 and at.y < 48.0) or world.shore_gap(Vector3(at.x, 0, at.y)) < 3.4:
+			continue
+		var base := Vector3(at.x, height_at(at.x, at.y), at.y)
+		var tree_kind := habitat_at(base)
+		var h := rng.randf_range(6.5, 17.2)
+		var spread := rng.randf_range(1.55, 3.3)
+		var angle := rng.randf() * TAU
+		var conifer := tree_kind == Habitats.Kind.PINE or tree_kind == Habitats.Kind.STARTER
+		if tree_kind == Habitats.Kind.WILLOW:
+			h *= 0.80
+			spread *= 1.25
+		elif tree_kind == Habitats.Kind.BIRCH:
+			spread *= 0.84
+		if detailed:
+			trunks.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1, h * 0.68, 1)), base + Vector3.UP * h * 0.34))
+			local_trunks.append(Vector3(base.x, base.y + h * 0.68, base.z))
+		if conifer:
+			for tier in range(3 if detailed else 1):
+				var width := spread * (1.15 - tier * 0.21)
+				var shape := Basis(Vector3.UP, angle).scaled_local(Vector3(width, h * 0.53, width))
+				crowns.append(Transform3D(shape, base + Vector3.UP * h * (0.56 + tier * 0.17 if detailed else 0.67)))
+		else:
+			for lobe in range(3 if detailed else 1):
+				var sweep := angle + lobe * TAU / 3.0
+				var crown_offset := Vector3(cos(sweep) * spread * 0.49, h * (0.73 + lobe * 0.038), sin(sweep) * spread * 0.49)
+				var shape := Basis(Vector3.UP, sweep).scaled_local(Vector3(spread * 1.76, h * (0.55 if tree_kind == Habitats.Kind.WILLOW else 0.38), spread * 1.7))
+				leaves.append(Transform3D(shape, base + crown_offset))
+		if detailed and i % 11 == 0:
+			var branch := base + Vector3.UP * (h * 0.35)
+			var tip := branch + Vector3(cos(angle) * 3.4, 0.55, sin(angle) * 3.4)
+			world.stick(branch, tip, 0.26, 0.065, tile)
+			for step in range(2, 7):
+				local_perches.append(branch.lerp(tip, step / 6.0) + Vector3.UP * 0.25)
+	tile.set_meta("trunks", local_trunks)
+	tile.set_meta("perches", local_perches)
+	world.batch(bark, trunks, Habitats.bark_tint(habitat), 0.0, tile)
+	var forest_tint := Habitats.tree_tint(habitat).lerp(Color("78944f"), 0.14 + 0.14 * cos(corner.x * 0.011 - corner.y * 0.006))
+	world.batch(pine, crowns, forest_tint, 0.17, tile)
+	world.batch(broadleaf, leaves, forest_tint.lightened(0.06), 0.11, tile)
+
+func nearby(at: Vector3, field: String) -> PackedVector3Array:
+	var points := PackedVector3Array()
+	var key := Vector2i(floori(at.x / TILE), floori(at.z / TILE))
+	var x := fposmod(at.x, TILE)
+	var z := fposmod(at.z, TILE)
+	var edge_x := -1 if x < 12.0 else (1 if x > TILE - 12.0 else 0)
+	var edge_z := -1 if z < 12.0 else (1 if z > TILE - 12.0 else 0)
+	for i in range(2 if edge_x else 1):
+		for j in range(2 if edge_z else 1):
+			var neighbor := key + Vector2i(i * edge_x, j * edge_z)
+			if active.has(neighbor):
+				points.append_array(active[neighbor].get_meta(field, PackedVector3Array()))
+	return points

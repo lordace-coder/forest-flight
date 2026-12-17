@@ -1,0 +1,376 @@
+extends Control
+
+const IVORY := Color("f9ebbc")
+const GOLD := Color("ffd367")
+const OUTLINE := Color("a8c38a")
+const GREEN := Color("1c3a27")
+const PALE := Color("dbe4bf")
+const BUTTONS := {
+	"camera": Vector3(56, 235, 33), "pause": Vector3(1238, 43, 23),
+	"call": Vector3(1223, 258, 34), "skill": Vector3(1223, 339, 34),
+	"boost": Vector3(1031, 449, 48), "brake": Vector3(943, 528, 48),
+	"dive": Vector3(1001, 622, 49), "flap": Vector3(1149, 552, 93),
+}
+const JOY := Vector2(154, 548)
+const MAP := Vector2(1129, 106)
+
+var game: Node3D
+var joystick := Vector2.ZERO
+var actions := {}
+var pointers := {}
+var cached_boxes := {}
+var font := ThemeDB.fallback_font
+var art_scale := Vector2.ONE
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+func _process(_delta: float) -> void:
+	if is_instance_valid(game) and game.started:
+		art_scale = get_viewport_rect().size / Vector2(1280, 720)
+		queue_redraw()
+
+func _input(event: InputEvent) -> void:
+	if not is_instance_valid(game) or not game.started:
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_ESCAPE:
+		pause_game()
+		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		pointer(-1, event.position / art_scale, event.pressed)
+	elif event is InputEventScreenTouch:
+		pointer(event.index, event.position / art_scale, event.pressed)
+	elif event is InputEventMouseMotion and pointers.get(-1, "") == "joy":
+		move_joystick(event.position / art_scale)
+	elif event is InputEventScreenDrag and pointers.get(event.index, "") == "joy":
+		move_joystick(event.position / art_scale)
+
+func pointer(id: int, at: Vector2, pressed: bool) -> void:
+	if not pressed:
+		var released: String = pointers.get(id, "")
+		if released == "joy":
+			joystick = Vector2.ZERO
+		elif actions.has(released):
+			actions.erase(released)
+		pointers.erase(id)
+		return
+	if game.respawn_timer > 0:
+		return
+	if get_tree().paused:
+		if at.distance_to(Vector2(1238, 43)) < 31.0 or Rect2(500, 347, 280, 78).has_point(at):
+			pause_game()
+		return
+	if at.distance_to(JOY) <= 120.0:
+		pointers[id] = "joy"
+		move_joystick(at)
+		return
+	for key in BUTTONS:
+		var layout: Vector3 = BUTTONS[key]
+		if at.distance_to(Vector2(layout.x, layout.y)) > layout.z:
+			continue
+		match key:
+			"camera": game.toggle_view()
+			"pause": pause_game()
+			"call":
+				if game.life == 0:
+					game.interact_from_hud()
+				else:
+					game.bird_call()
+			"skill": game.use_species_skill()
+			_:
+				pointers[id] = key
+				actions[key] = true
+		return
+	if not game.carried_food.is_empty():
+		for i in range(3):
+			if Rect2(478 + i * 112, 585, 105, 37).has_point(at):
+				game.choose_food_action(i)
+				return
+	if Rect2(472, 636, 334, 57).has_point(at):
+		game.interact_from_hud()
+
+func move_joystick(point: Vector2) -> void:
+	joystick = ((point - JOY) / 76.0).limit_length()
+	if joystick.length() < 0.12:
+		joystick = Vector2.ZERO
+
+func pause_game() -> void:
+	get_tree().paused = not get_tree().paused
+	actions.clear()
+	pointers.clear()
+	joystick = Vector2.ZERO
+
+func _draw() -> void:
+	if not is_instance_valid(game) or not game.started:
+		return
+	draw_set_transform(Vector2.ZERO, 0.0, art_scale)
+	draw_status()
+	draw_compass()
+	draw_map()
+	draw_joystick()
+	for key in BUTTONS:
+		var layout: Vector3 = BUTTONS[key]
+		var center := Vector2(layout.x, layout.y)
+		disc(center, layout.z, key == "flap", actions.has(key))
+		draw_button_art(key, center)
+	draw_prompt()
+	if get_tree().paused:
+		draw_rect(Rect2(0, 0, 1280, 720), Color(0.02, 0.07, 0.035, 0.58))
+		panel(Rect2(500, 300, 280, 125), 20)
+		words("Paused", Vector2(640, 346), 34, IVORY, true)
+		words("Resume", Vector2(640, 391), 22, GOLD, true)
+	elif game.respawn_timer > 0.0:
+		draw_rect(Rect2(0, 0, 1280, 720), Color(0.17, 0.07, 0.055, 0.62))
+		panel(Rect2(450, 294, 380, 118), 20, Color("422d26f5"), Color("ca9277"))
+		words("Taken by a %s" % game.last_threat, Vector2(640, 341), 30, IVORY, true)
+		words("Returning to your nest…", Vector2(640, 381), 19, GOLD, true)
+
+func draw_status() -> void:
+	panel(Rect2(19, 17, 402, 112), 15)
+	wing(Vector2(50, 40), 0.25, GOLD)
+	words(game.badge.text.replace("  /  ", "  ·  "), Vector2(72, 41), 14, GOLD)
+	words(game.mission.text, Vector2(38, 82), 32, IVORY)
+	var detail: String = game.detail.text
+	if game.life == 1:
+		detail = "Fly through the gold rings"
+		panel(Rect2(258, 93, 62, 24), 12, Color("3e553bc9"))
+		words("%d/3" % game.ring_index, Vector2(289, 111), 16, GOLD, true)
+		for i in range(3):
+			var dot := Vector2(339 + i * 25, 105)
+			var done: bool = i < game.ring_index
+			draw_circle(dot, 8, GOLD, done, -1.0 if done else 1.9, true)
+	elif detail.length() > 48:
+		detail = detail.substr(0, 45) + "…"
+	words(detail, Vector2(39, 111), 17 if game.life == 1 else 14, IVORY)
+	panel(Rect2(19, 136, 402, 44), 15)
+	var energy: float = game.stamina * 100.0
+	var food: float = game.hunger * 100.0
+	var water: float = game.hydration * 100.0
+	bolt(Vector2(44, 157), 0.72)
+	words("Energy %d%%" % roundi(energy), Vector2(59, 156), 14, IVORY)
+	bar(Vector2(59, 165), 97.0, energy)
+	draw_circle(Vector2(183, 158), 7.0, GOLD, true, -1, true)
+	line(Vector2(182, 151), Vector2(186, 148), GOLD, 2.0)
+	words("Food %d%%" % roundi(food), Vector2(195, 156), 14, IVORY)
+	bar(Vector2(195, 165), 83.0, food)
+	line(Vector2(291, 147), Vector2(291, 171), Color("93b078"), 1.0)
+	poly([Vector2(308, 165), Vector2(319, 151), Vector2(329, 165)], IVORY, 2.2)
+	words("Alt %.1f m" % game.player.position.y, Vector2(336, 165), 14, IVORY)
+	if water < 93.0 or game.wetness > 0.16 or game.water_danger > 0.16:
+		panel(Rect2(107, 201, 180, 32), 12)
+		var status := "Water %d%%" % roundi(water)
+		if game.wetness > 0.16:
+			status += "  ·  Wet %d%%" % roundi(game.wetness * 100.0)
+		words(status, Vector2(197, 222), 13, Color("c4e7db"), true)
+	if game.health < 99.5 or game.regional_danger > 0.19 or game.danger > 0.19:
+		var status := "Health %d%%" % roundi(game.health)
+		panel(Rect2(302, 201, 119, 32), 12, Color("452e27ed"), Color("c79072"))
+		words(status, Vector2(362, 222), 13, Color("ffd2b3"), true)
+
+func draw_compass() -> void:
+	var at := Vector2(692, 38)
+	line(Vector2(500, 38), Vector2(883, 38), Color("c1dbac8c"), 1.3)
+	var heading := atan2(game.camera_heading.x, -game.camera_heading.z)
+	var tick := deg_to_rad(15.0)
+	for step in range(-24, 49):
+		var position := at.x + (step * tick - heading) * 184.0
+		if position < 511.0 or position > 873.0:
+			continue
+		var long_tick := posmod(step, 6) == 0
+		line(Vector2(position, 33 if long_tick else 34), Vector2(position, 43 if long_tick else 41), PALE, 1.5)
+		if long_tick:
+			words(["N", "E", "S", "W"][posmod(floori(step / 6.0), 4)], Vector2(position, 29), 18, IVORY, true)
+	var goal: Vector3 = game.objective()
+	var to: Vector3 = goal - game.player.position
+	var relative := wrapf(atan2(to.x, -to.z) - heading, -PI, PI)
+	diamond(Vector2(clampf(at.x + relative * 184.0, 507.0, 880.0), 38), 7.4, GOLD)
+	var region: String = game.habitat_name()
+	if not region.is_empty():
+		words(region, Vector2(692, 64), 14, PALE, true)
+
+func draw_map() -> void:
+	disc(MAP, 87, false, false)
+	draw_circle(MAP, 83.7, Color("2f603f"), true, -1, true)
+	var player: Vector3 = game.player.position
+	var map_scale := 1.28
+	for i in range(-8, 9):
+		for j in range(-8, 9):
+			var x := (floorf(player.x / 10.0) + i) * 10.0 + cos(i * 17.31 + j * 23.8) * 2.7
+			var z := (floorf(player.z / 10.0) + j) * 10.0 + sin(i * 23.29 + j * 19.13) * 2.6
+			var point := MAP + Vector2(x - player.x, z - player.z) * map_scale
+			if point.distance_to(MAP) > 76.0 or game.world.shore_gap(Vector3(x, 0, z)) < 0.6:
+				continue
+			var green := Color("76a34e") if posmod(i + 2 * j, 4) else Color("3f7e48")
+			draw_circle(point + Vector2(1.4, 2.5), 6.5, Color("244e38"), true, -1, true)
+			draw_circle(point, 5.8 + sin(i * 9.0 + j) * 1.2, green, true, -1, true)
+	var previous := Vector2.INF
+	for i in range(-38, 39):
+		var z := player.z + i * 2.1
+		var river_x: float = game.world.river_center(z)
+		var point := MAP + Vector2(river_x - player.x, z - player.z) * map_scale
+		if point.distance_to(MAP) < 78.0:
+			if previous.is_finite():
+				line(previous, point, Color("74bcb4"), 9.5)
+			previous = point
+		else:
+			previous = Vector2.INF
+	for pond in game.world.PONDS:
+		var center := MAP + Vector2(pond.x - player.x, pond.y - player.z) * map_scale
+		for i in range(1, 7):
+			var ring: float = pond.z * map_scale * i / 6.0
+			for segment in range(30):
+				var point: Vector2 = center + Vector2.from_angle(TAU * segment / 30.0) * ring
+				if point.distance_to(MAP) < 77:
+					draw_circle(point, maxf(2.3, ring * 0.115), Color("6fb6ae"), true, -1, true)
+	var goal: Vector3 = game.objective()
+	var dot := MAP + Vector2(goal.x - player.x, goal.z - player.z).limit_length(55.0) * map_scale
+	diamond(dot, 7.0, GOLD)
+	var direction := Vector2(game.facing.x, game.facing.z).normalized()
+	var tangent := direction.orthogonal()
+	draw_colored_polygon(PackedVector2Array([MAP + direction * 14, MAP - direction * 10 + tangent * 10, MAP - direction * 5, MAP - direction * 10 - tangent * 10]), IVORY)
+	draw_arc(MAP, 87, 0, TAU, 72, Color("e6edc8"), 2.0, true)
+
+func draw_joystick() -> void:
+	disc(JOY, 115, false, not joystick.is_zero_approx())
+	draw_circle(JOY, 58.0, Color("5882557a"), true, -1, true)
+	draw_circle(JOY, 58.0, Color("a8c38a5e"), false, 1.7, true)
+	for axis in [Vector2.UP, Vector2.RIGHT, Vector2.DOWN, Vector2.LEFT]:
+		var tip: Vector2 = JOY + axis * 94.0
+		var edge: Vector2 = axis.orthogonal()
+		poly([tip - axis * 7.0 + edge * 7.0, tip, tip - axis * 7.0 - edge * 7.0], IVORY, 4.0)
+	var knob := JOY + joystick * 56.0
+	for i in range(12, 0, -1):
+		draw_circle(knob + Vector2(-1, -5) * (1.0 - i / 12.0), 36.2 * i / 12.0, Color("a9a85e").lerp(IVORY, 1.0 - i / 13.0), true, -1.0, true)
+	draw_circle(knob, 36.2, Color("f8ecba"), false, 1.8, true)
+
+func draw_button_art(key: String, at: Vector2) -> void:
+	match key:
+		"flap":
+			wing(at + Vector2(0, -19), 0.95, IVORY)
+			words("FLAP", at + Vector2(0, 50), 26, GOLD, true)
+		"boost", "dive":
+			var direction := -1.0 if key == "boost" else 1.0
+			for j in range(2):
+				var top := at + Vector2(0, -24 + j * 12.0)
+				poly([top + Vector2(-13, -direction * 11.0), top, top + Vector2(13, -direction * 11.0)], IVORY, 4.0)
+			words(key.to_upper(), at + Vector2(0, 21), 16, IVORY, true)
+		"brake":
+			var up := at + Vector2(0, -12)
+			draw_arc(up, 22, PI * 1.17, PI * 1.83, 24, IVORY, 3.0, true)
+			for w in [-19, -8, 8, 19]:
+				line(up + Vector2(w, -12 if absi(w) == 19 else -20), up + Vector2(0, 13), IVORY, 1.4)
+			words("BRAKE", at + Vector2(0, 25), 16, IVORY, true)
+		"pause":
+			line(at + Vector2(-5, -7), at + Vector2(-5, 7), IVORY, 4.5)
+			line(at + Vector2(5, -7), at + Vector2(5, 7), IVORY, 4.5)
+		"camera":
+			panel(Rect2(at - Vector2(14, 11), Vector2(28, 21)), 5, IVORY, IVORY)
+			draw_circle(at, 7.7, GREEN, true, -1, true)
+			draw_circle(at, 3.7, GOLD, true, -1, true)
+			draw_arc(at + Vector2(0, 2), 21, 0.15, PI - 0.15, 23, GOLD, 2.0, true)
+		"skill":
+			star(at + Vector2(2, -6), 15)
+			star(at + Vector2(-14, 11), 7)
+		"call":
+			draw_circle(at + Vector2(-4, 3), 9.5, IVORY, true, -1, true)
+			draw_circle(at + Vector2(1, -5), 5.4, IVORY, true, -1, true)
+			draw_circle(at + Vector2(2, -6), 1.3, GREEN, true, -1, true)
+			diamond(at + Vector2(7, -3), 3.2, GOLD)
+			for radius in [14.0, 18.0, 22.0]:
+				draw_arc(at + Vector2(2, -4), radius, -0.75, 0.75, 16, IVORY, 1.35, true)
+
+func draw_prompt() -> void:
+	var line_text: String = "Hold FLAP to lift off"
+	if not game.carried_food.is_empty():
+		line_text = "Carrying %s" % game.carried_food
+		for i in range(3):
+			panel(Rect2(478 + i * 112, 585, 105, 37), 12)
+			words(["G  Swallow", "B  Drop", "J  Feed"][i], Vector2(531 + i * 112, 610), 15, IVORY, true)
+	elif game.water_danger > 0.19:
+		line_text = "Predator near · Reach the bank"
+	elif game.danger > 0.20:
+		line_text = "Hawk close · Get low"
+	elif game.regional_danger > 0.23:
+		var predator: String = game.regional_predator.capitalize()
+		line_text = "%s close · Take flight" % predator if game.regional_predator in ["fox", "marten"] else "%s close · Break for cover" % predator
+	elif game.message_timer > 0.0 and not game.feedback.text.is_empty() and game.life != 1:
+		line_text = game.feedback.text
+	elif game.life == 0:
+		line_text = "E Call · Tab Watch Mother"
+	elif game.life == 1 and game.player.position.y > 3.3:
+		line_text = "Hold FLAP to rise · Release to glide"
+	elif game.life == 5:
+		line_text = "Dive · E Strike fish · Q Focus"
+	elif game.life > 1:
+		line_text = "E Interact · F Call · V View"
+	var width := clampf(font.get_string_size(line_text).x * 1.22 + 105.0, 334.0, 560.0)
+	panel(Rect2(640.0 - width * 0.5, 638, width, 52), 25)
+	wing(Vector2(673.0 - width * 0.5, 663), 0.28, IVORY)
+	words(line_text, Vector2(653, 671), 20 if line_text.length() < 40 else 16, IVORY, true)
+
+func panel(rect: Rect2, radius: int, fill := Color("203d2be9"), edge := OUTLINE) -> void:
+	var id := "%s_%s_%s" % [radius, fill, edge]
+	if not cached_boxes.has(id):
+		var shape := StyleBoxFlat.new()
+		shape.bg_color = fill
+		shape.border_color = edge
+		shape.set_border_width_all(2)
+		shape.set_corner_radius_all(radius)
+		shape.shadow_size = 4
+		shape.shadow_offset = Vector2(0, 2)
+		shape.shadow_color = Color("182b2269")
+		cached_boxes[id] = shape
+	draw_style_box(cached_boxes[id], rect)
+
+func disc(at: Vector2, radius: float, hero: bool, active: bool) -> void:
+	draw_circle(at + Vector2(2, 3), radius + 4, Color("162a225f"), true, -1, true)
+	# Layered circles give the controls a soft center without a rectangular texture edge.
+	for i in range(9, 0, -1):
+		var blend := 1.0 - i / 10.0
+		var fill := Color("203d29ed").lerp(Color("4a774dcf"), blend * (1.2 if active else 0.79))
+		draw_circle(at - Vector2(0, blend * radius * 0.11), radius * i / 9.0, fill, true, -1, true)
+	if hero:
+		draw_circle(at, radius + 4, Color("e9c25a54"), false, 5, true)
+	draw_circle(at, radius, GOLD if hero else OUTLINE, false, 3.4 if hero else 2.1, true)
+	draw_arc(at, radius - 3.2, PI * 1.12, PI * 1.76, 24, Color("e8f1c9a6"), 1.25, true)
+
+func words(value: String, at: Vector2, font_size: int, color: Color, center := false) -> void:
+	var width := font.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var origin := at - Vector2(width * 0.5 if center else 0.0, 0.0)
+	draw_string(font, origin + Vector2(0, 2), value, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color("13251bd0"))
+	draw_string(font, origin, value, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, color)
+
+func bar(at: Vector2, width: float, value: float) -> void:
+	line(at, at + Vector2(width, 0), Color("53664a"), 5.8)
+	line(at, at + Vector2(width * value / 100.0, 0), GOLD, 5.3)
+	line(at - Vector2(0, 1.1), at + Vector2(width * value / 100.0, -1.1), IVORY, 1.1)
+
+func wing(at: Vector2, size_factor: float, tint: Color) -> void:
+	var points := [Vector2(-58, 35), Vector2(-48, 18), Vector2(-34, -9), Vector2(-14, -23), Vector2(26, -31), Vector2(53, -46), Vector2(52, -31), Vector2(40, -18), Vector2(12, -8), Vector2(43, -17), Vector2(37, -3), Vector2(26, 3), Vector2(4, 8), Vector2(26, 4), Vector2(14, 17), Vector2(-6, 19), Vector2(1, 25), Vector2(-10, 31), Vector2(-30, 25), Vector2(-44, 34)]
+	var shape := PackedVector2Array()
+	for point in points:
+		shape.append(at + point * size_factor)
+	draw_colored_polygon(shape, tint)
+	line(at + Vector2(-37, 20) * size_factor, at + Vector2(18, -19) * size_factor, Color("d7ab5a"), maxf(1.0, 2.4 * size_factor))
+
+func diamond(at: Vector2, radius: float, color: Color) -> void:
+	draw_colored_polygon(PackedVector2Array([at + Vector2(0, -radius), at + Vector2(radius, 0), at + Vector2(0, radius), at + Vector2(-radius, 0)]), color)
+
+func star(at: Vector2, radius: float) -> void:
+	var shape := PackedVector2Array()
+	for i in range(8):
+		shape.append(at + Vector2.from_angle(i * PI / 4.0) * (radius if i % 2 == 0 else radius * 0.31))
+	draw_colored_polygon(shape, GOLD)
+
+func bolt(at: Vector2, factor: float) -> void:
+	var shape := PackedVector2Array()
+	for p in [Vector2(1, -15), Vector2(10, -15), Vector2(2, -3), Vector2(9, -3), Vector2(-5, 15), Vector2(-2, 1), Vector2(-10, 1)]:
+		shape.append(at + p * factor)
+	draw_colored_polygon(shape, GOLD)
+
+func line(from: Vector2, to: Vector2, color: Color, width: float) -> void:
+	draw_line(from, to, color, width, true)
+
+func poly(points: Array, color: Color, width: float) -> void:
+	draw_polyline(PackedVector2Array(points), color, width, true)
