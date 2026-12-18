@@ -25,7 +25,7 @@ const MAP_CLOSE := Rect2(995, 50, 46, 40)
 const WEST := Rect2(252, 596, 365, 43)
 const EAST := Rect2(663, 596, 365, 43)
 const SPECIES_COLUMNS := 6
-const WORLD_EXTENT := 1920.0
+const WORLD_EXTENT := 1280.0
 const BLOOM_INK := Color("ffa9e8")
 const SPECIES_HINTS := {
 	"sparrow": "Quick turns and light wingbeats",
@@ -59,6 +59,8 @@ var joystick_pointer := -2
 var cached_boxes := {}
 var font := ThemeDB.fallback_font
 var art_scale := Vector2.ONE
+var relief_cache := {}
+var refresh_left := 0.0
 var dialog := ""
 var paused_before_dialog := false
 var selected_species := 0
@@ -101,7 +103,10 @@ func _notification(what: int) -> void:
 func _process(_delta: float) -> void:
 	if is_instance_valid(game) and game.started:
 		art_scale = get_viewport_rect().size / Vector2(1280, 720)
-		queue_redraw()
+		refresh_left -= _delta
+		if refresh_left <= 0.0 or not dialog.is_empty():
+			refresh_left = 1.0 / 30.0
+			queue_redraw()
 
 func _input(event: InputEvent) -> void:
 	if not is_instance_valid(game) or not game.started:
@@ -261,6 +266,7 @@ func handle_key(key: Key) -> bool:
 	return not dialog.is_empty()
 
 func open_dialog(kind: String) -> void:
+	game.marker.hide()
 	if dialog.is_empty():
 		paused_before_dialog = get_tree().paused
 	dialog = kind
@@ -486,9 +492,42 @@ func draw_control_guide() -> void:
 func map_projection(at: Vector3) -> Vector2:
 	return WORLD_MAP_RECT.get_center() + Vector2(at.x / WORLD_EXTENT * WORLD_MAP_RECT.size.x, at.z / WORLD_EXTENT * WORLD_MAP_RECT.size.y)
 
+# Cache one relief map per region instead of drawing hundreds of random
+# circles every frame. Both map views use actual sampled terrain heights.
+func relief() -> Texture2D:
+	var region: int = game.travel.index
+	if relief_cache.has(region):
+		return relief_cache[region]
+	const RES := 192
+	const WIDTH := WORLD_EXTENT + 160.0
+	var image := Image.create(RES, RES, false, Image.FORMAT_RGB8)
+	var low: Color = [Color("396443"), Color("315448"), Color("8b7639")][region]
+	var high: Color = [Color("799453"), Color("aab6c0"), Color("cfac58")][region]
+	for y in range(RES):
+		var z := ((y + 0.5) / RES - 0.5) * WIDTH
+		var prev := 0.0
+		for x in range(RES):
+			var wx := ((x + 0.5) / RES - 0.5) * WIDTH
+			var h: float = game.world.terrain.height_at(wx, z)
+			var col := low.lerp(high, smoothstep(0.0, 55.0 if region == 1 else 15.0, h))
+			var light := clampf((h-prev)*0.044, -0.22, 0.22)
+			prev = h
+			col = col.lightened(light) if light > 0 else col.darkened(-light)
+			image.set_pixel(x,y,col.darkened(0.17))
+	var texture := ImageTexture.create_from_image(image)
+	relief_cache[region] = texture
+	return texture
+
 func draw_world_map() -> void:
 	words(game.travel.NAMES[game.travel.index], Vector2(640, 81), 27, IVORY, true)
-	draw_rect(WORLD_MAP_RECT, Color("426943"))
+	var texture := relief()
+	var pad := texture.get_width() * 80.0 / (WORLD_EXTENT + 160.0)
+	draw_texture_rect_region(texture, WORLD_MAP_RECT, Rect2(Vector2.ONE * pad, texture.get_size() - Vector2.ONE * pad * 2.0))
+	for pond in game.world.PONDS:
+		var center := map_projection(Vector3(pond.x,0,pond.y))
+		draw_circle(center, pond.z * WORLD_MAP_RECT.size.y / WORLD_EXTENT, Color("74bcb4"))
+	var refuge := map_projection(game.species_nest())
+	draw_circle(refuge, 6.0, GOLD, false, 2.0)
 	for i in range(1, 8):
 		var x := WORLD_MAP_RECT.position.x + WORLD_MAP_RECT.size.x * i / 8.0
 		var y := WORLD_MAP_RECT.position.y + WORLD_MAP_RECT.size.y * i / 8.0
@@ -538,6 +577,14 @@ func draw_world_map() -> void:
 	words(instruction, Vector2(640, 666), 16, GOLD, true)
 
 func bloom_label_position(kind: String, point: Vector2) -> Vector2:
+	if game.travel.index == 1:
+		match kind:
+			"goshawk": return point + Vector2(68, -12)
+			"woodpecker": return point + Vector2(0, 25)
+			"kingfisher": return point + Vector2(-65, 0)
+			"jay": return point + Vector2(0, -16)
+	elif game.travel.index == 2 and kind == "goshawk":
+		return point + Vector2(-50, 23)
 	match kind:
 		"goshawk": return point + Vector2(58, 6)
 		"kingfisher": return point + Vector2(-22, -18)
@@ -571,9 +618,15 @@ func draw_bloom_marker(at: Vector2, unlocked: bool, size: float) -> void:
 		diamond(at, size, BLOOM_INK)
 
 func draw_danger_alert() -> void:
-	if game.predator_near.is_empty() or game.respawn_timer > 0.0:
+	var pursuit = game.wildlife.player_pursuit
+	if (game.predator_near.is_empty() and pursuit == null) or game.respawn_timer > 0.0:
 		return
 	var text := "%s nearby" % game.predator_near.capitalize()
+	if pursuit != null:
+		var name_text: String = game.wildlife.threat_name.capitalize()
+		text = name_text + " stalking · Find cover"
+		if pursuit.mode == game.wildlife.HuntMode.CHASE:
+			text = name_text + (" · Flap up now!" if pursuit.ground_attack else " · Bank or dive now!")
 	var box := Rect2(526, 74, 332, 37)
 	panel(box, 13, Color("4c2a24f3"), Color("e9a48a"))
 	words(text, box.get_center() + Vector2(0, 6), 19, Color("ffe4c9"), true)
@@ -654,16 +707,13 @@ func draw_map() -> void:
 	draw_circle(MAP, 83.7, Color("2f603f"), true, -1, true)
 	var player: Vector3 = game.player.position
 	var map_scale := 1.28
-	for i in range(-8, 9):
-		for j in range(-8, 9):
-			var x := (floorf(player.x / 10.0) + i) * 10.0 + cos(i * 17.31 + j * 23.8) * 2.7
-			var z := (floorf(player.z / 10.0) + j) * 10.0 + sin(i * 23.29 + j * 19.13) * 2.6
-			var point := MAP + Vector2(x - player.x, z - player.z) * map_scale
-			if point.distance_to(MAP) > 76.0 or game.world.shore_gap(Vector3(x, 0, z)) < 0.6:
-				continue
-			var green := Color("76a34e") if posmod(i + 2 * j, 4) else Color("3f7e48")
-			draw_circle(point + Vector2(1.4, 2.5), 6.5, Color("244e38"), true, -1, true)
-			draw_circle(point, 5.8 + sin(i * 9.0 + j) * 1.2, green, true, -1, true)
+	var edge := PackedVector2Array()
+	var uv := PackedVector2Array()
+	for i in range(36):
+		var offset := Vector2.from_angle(TAU*i/36.0) * 83.7
+		edge.append(MAP + offset)
+		uv.append(Vector2(0.5,0.5) + (Vector2(player.x,player.z) + offset/map_scale) / (WORLD_EXTENT+160.0))
+	draw_colored_polygon(edge, Color.WHITE, uv, relief())
 	var previous := Vector2.INF
 	for i in range(-38, 39):
 		var z := player.z + i * 2.1
@@ -677,6 +727,8 @@ func draw_map() -> void:
 			previous = Vector2.INF
 	for pond in game.world.PONDS:
 		var center := MAP + Vector2(pond.x - player.x, pond.y - player.z) * map_scale
+		if center.distance_to(MAP) > 87.0 + pond.z * map_scale:
+			continue
 		for i in range(1, 7):
 			var ring: float = pond.z * map_scale * i / 6.0
 			for segment in range(30):

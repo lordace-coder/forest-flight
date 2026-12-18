@@ -57,10 +57,11 @@ void vertex() {
 	NORMAL = surface_up;
 }
 
+#include "res://channel.gdshaderinc"
+
 void fragment() {
 	vec2 p = world_at.xz;
-	float bends = smoothstep(173.0, 325.0, abs(p.y));
-	float river_x = 31.0 + 5.0 * sin(p.y * 0.046) + bends * (44.0 * sin(p.y * 0.009) + 23.0 * sin(p.y * 0.017));
+	float river_x = channel_x(p.y);
 	float shore = abs(p.x - river_x) - 4.0;
 	for (int i = 0; i < 4; i++) {
 		shore = min(shore, distance(p, ponds[i].xy) - ponds[i].z);
@@ -72,7 +73,7 @@ void fragment() {
 	float canopy = texture(soil_noise, p * 0.003).r;
 	float moss = texture(soil_noise, cross_uv * 0.018).r;
 	float litter = texture(soil_noise, p * 0.137).r;
-	float grain = texture(soil_noise, cross_uv * 0.72).r;
+	float grain = litter * 0.4 + 0.3;
 	float exposed = smoothstep(0.48, 0.72, moss * 0.55 + litter * 0.3 + canopy * 0.15);
 	float stone = smoothstep(0.045, 0.22, 1.0 - surface_up.y + (litter - 0.5) * 0.15);
 	vec3 grass = mix(vec3(0.125, 0.235, 0.125), vec3(0.49, 0.565, 0.26), smoothstep(0.15, 0.8, canopy * 0.64 + moss * 0.36));
@@ -85,9 +86,9 @@ void fragment() {
 		stone = max(stone, ridge);
 		granite = mix(vec3(0.24, 0.28, 0.32), vec3(0.44, 0.46, 0.49), canopy);
 		float snow = smoothstep(45.0, 55.0, world_at.y + litter * 6.0);
-		granite = mix(granite, vec3(0.85, 0.9, 0.96), snow * smoothstep(0.73, 0.95, surface_up.y));
+		granite = mix(granite, vec3(0.68, 0.74, 0.8), snow * smoothstep(0.73, 0.95, surface_up.y));
 	} else if (region_index == 2) {
-		vec3 hay = mix(vec3(0.39, 0.32, 0.09), vec3(0.85, 0.66, 0.27), moss * 0.7 + canopy * 0.3);
+		vec3 hay = mix(vec3(0.16, 0.118, 0.04), vec3(0.49, 0.385, 0.14), moss * 0.7 + canopy * 0.3);
 		grass = mix(grass, hay, smoothstep(4.0, 19.0, shore));
 		earth *= vec3(1.3, 1.14, 0.85);
 	}

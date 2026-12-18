@@ -132,7 +132,7 @@ func run() -> void:
 	w.passing_predator = small
 	strike(small, 3.0)
 	check(game.carried_food == "meat", "Eagle failed to catch smaller predator")
-	await create_timer(0.4).timeout
+	await create_timer(0.8).timeout
 	game.queue_free()
 	await process_frame
 	if failures == 0:

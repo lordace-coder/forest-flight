@@ -261,8 +261,38 @@ func build(kind: String) -> void:
 			var hook := ellipsoid(self, Vector3(0, 0.145, -0.87), Vector3(0.105, 0.20, 0.097), beak)
 			hook.rotation.x = 0.27
 	point.radial_segments = 5
+	point.rings = 1
 	var tip := piece(self, point, Vector3(0, 0.19, -0.71 - point.height * 0.32), beak)
 	tip.rotation.x = -PI / 2.0
+	for group in [self, left, right]:
+		batch_parts(group)
+
+# One draw per rigid group. Wing and foot joints still animate independently.
+static func batch_parts(group: Node3D) -> void:
+	var parts: Array[MeshInstance3D] = []
+	for child in group.get_children():
+		if child is MeshInstance3D and child.mesh == unit_sphere:
+			parts.append(child)
+	if parts.size() < 2:
+		return
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.use_colors = true
+	batch.mesh = unit_sphere
+	batch.instance_count = parts.size()
+	for i in range(parts.size()):
+		var part := parts[i]
+		batch.set_instance_transform(i, part.transform)
+		batch.set_instance_color(i, part.material_override.albedo_color)
+		part.free()
+	var material := StandardMaterial3D.new()
+	material.vertex_color_use_as_albedo = true
+	material.roughness = 0.94
+	var shape := MultiMeshInstance3D.new()
+	shape.multimesh = batch
+	shape.material_override = material
+	shape.visibility_range_end = 126.0
+	group.add_child(shape)
 
 func pose(delta: float, airborne: bool, effort: float) -> void:
 	phase += delta * (12.0 + effort * 9.0) * wing_rate
@@ -297,6 +327,12 @@ static func ellipsoid(parent: Node3D, at: Vector3, size: Vector3, color: Color) 
 		unit_sphere.rings = 5
 	var node := piece(parent, unit_sphere, at, color)
 	node.scale = size
+	# Tiny details disappear first. Keep the body and moving wings visible longer.
+	var span := maxf(size.x, maxf(size.y, size.z))
+	node.visibility_range_end = clampf(span * 112.0, 24.0, 146.0)
+	node.visibility_range_end_margin = 3.0
+	if span < 0.32:
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return node
 
 static func piece(parent: Node3D, mesh: Mesh, at: Vector3, color: Color) -> MeshInstance3D:

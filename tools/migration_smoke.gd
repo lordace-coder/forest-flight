@@ -48,7 +48,7 @@ func run() -> void:
 		ui.open_dialog("map")
 		ui.press_dialog(ui.EAST.get_center())
 		check(g.travel.route == 1 and not paused, "map selection")
-		g.player.position = Vector3(928,100,8)
+		g.player.position = Vector3(616,100,8)
 		g.motion = Vector3.RIGHT * 18
 		g.travel.step()
 		check(paused and ui.dialog == "travel", "border")
@@ -78,6 +78,11 @@ func run() -> void:
 		if leg < 2:
 			check(not g.family.home.is_finite() and g.clutch.is_empty(), "foreign nest")
 			check(not g.foraging.depleted.has(site), "food leakage")
+			check(not g.ecology.flock.any(func(b): return b.get_meta("wild_id") == id), "foreign flock")
+			g.begin_respawn("test")
+			g.respawn_timer = 0.0
+			g.return_to_nest()
+			check(g.travel.index == leg + 1 and g.player.position.distance_to(g.world.home) < 1.0 and g.player.position.distance_to(Woods.HOME) > 100, "wrong regional respawn")
 			for i in range(70):
 				g._physics_process(0.05)
 				if i % 20 == 0:

@@ -4,10 +4,10 @@ const Habitats = preload("res://habitats.gd")
 const TILE := 112.0
 const Valley = preload("res://valley.tscn")
 const REGION_PATHS := ["res://valley", "res://peaks", "res://plains"]
-const RADIUS := 2
-const DISTANT_RADIUS := 4
+const RADIUS := 1
+const DISTANT_RADIUS := 2
 const SEED := 148921
-const BOUNDS := 960.0
+const BOUNDS := 640.0
 
 var world: Node3D
 var active := {}
@@ -51,13 +51,14 @@ func plant_grass() -> void:
 	meadow = preload("res://addons/terrain_3d/extras/particle_example/Terrain3DParticles.tscn").instantiate()
 	var mobile := OS.has_feature("mobile") or OS.has_feature("android")
 	meadow.grid_width = 3
-	meadow.cell_width = 8.0 if mobile else 12.0
-	meadow.instance_spacing = 0.3125 if mobile else 0.21875
-	meadow.process_fixed_fps = 15 if mobile else 24
+	meadow.cell_width = 8.0 if mobile else 10.0
+	meadow.instance_spacing = 0.4375 if mobile else 0.34375
+	meadow.process_fixed_fps = 12 if mobile else 18
 	meadow.shadow_mode = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	meadow.mesh = grass_clump()
 	var mat: ShaderMaterial = meadow.process_material.duplicate()
 	mat.set_shader_parameter("ponds", PackedVector3Array(world.PONDS))
+	mat.set_shader_parameter("region_index", world.region_index)
 	mat.set_shader_parameter("texture_filter", -1)
 	mat.set_shader_parameter("clod_scale_boost", 0.13)
 	mat.set_shader_parameter("min_scale", Vector3(0.12, 0.12, 0.12))
@@ -82,7 +83,7 @@ func grass_clump() -> ArrayMesh:
 	return blades.commit()
 
 func warm_up() -> void:
-	for i in range(mini(12, wanted.size())):
+	for i in range(mini(5, wanted.size())):
 		build_tile(wanted.pop_front())
 
 func refresh(at: Vector3) -> void:
@@ -110,6 +111,11 @@ func tile_distance(key: Vector2i) -> int:
 
 func update(at: Vector3) -> void:
 	refresh(at)
+	if is_instance_valid(meadow):
+		var low: bool = at.y - height_at(at.x,at.z) < meadow.calculated_distance + 4.0
+		if meadow.visible != low:
+			meadow.visible = low
+			meadow.set_physics_process(low)
 	if not wanted.is_empty():
 		build_tile(wanted.pop_front())
 
@@ -163,8 +169,8 @@ func build_tile(key: Vector2i) -> void:
 		if (world.region_index == 0 and absf(at.x) < 174.0 and at.y > -243.0 and at.y < 48.0) or world.shore_gap(Vector3(at.x, 0, at.y)) < 3.4:
 			continue
 		var base := Vector3(at.x, height_at(at.x, at.y), at.y)
-		if world.region_index != 0 and absf(at.x) < 75 and at.y > -165 and at.y < 36:
-			if world.blocks_landing(base) or base.distance_to(world.HOME) < 6.0 or base.distance_to(world.NEW_NEST) < 6.0:
+		if world.region_index != 0:
+			if world.blocks_landing(base) or base.distance_to(world.home) < 6.0 or base.distance_to(world.river_nest) < 6.0:
 				continue
 		var tree_kind := habitat_at(base)
 		var h := rng.randf_range(6.5, 17.2)

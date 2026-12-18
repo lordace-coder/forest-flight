@@ -2,7 +2,7 @@ extends Node3D
 
 # Forecasts roll at dawn. A wet day can have several showers with clear spells.
 const CYCLE := 480.0
-const DROPS := 1500
+const DROPS := 720
 var game: Node3D
 var wind := Vector3.ZERO
 var rain := 0.0
@@ -113,4 +113,4 @@ func step(delta: float) -> void:
 		var environment := atmosphere.environment
 		var cloud := Color("344357") if game.world.night else Color("8495a5")
 		environment.fog_light_color = environment.fog_light_color.lerp(cloud, rain * 0.84)
-		environment.fog_density = 0.0038 + 0.009 * rain
+		environment.fog_density = 0.0068 + 0.009 * rain

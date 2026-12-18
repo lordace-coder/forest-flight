@@ -4,8 +4,8 @@ const Woodland = preload("res://woodland.gd")
 const Family = preload("res://family.gd")
 const NAMES := ["Sparrow Valley", "Eagle Peaks", "Golden Plains"]
 const DESCRIPTION := ["Sheltered groves and winding rivers", "High ridges and steep climbs", "Open grassland and scattered trees"]
-const BORDER := 920.0
-const APPROACH := 840.0
+const BORDER := 610.0
+const APPROACH := 565.0
 
 var game: Node3D
 var index := 0
@@ -76,7 +76,7 @@ func depart() -> void:
 	await game.get_tree().process_frame
 	var side := crossing
 	var destination := neighbor(side)
-	var entry := Vector3(-side * 805.0, 0, clampf(game.player.position.z, -870, 870))
+	var entry := Vector3(-side * 525.0, 0, clampf(game.player.position.z, -565, 565))
 	var altitude := clampf(game.player.position.y - game.world.ground_at(game.player.position), 12.0, 24.0)
 	store_region()
 	stage = "Crossing into " + NAMES[destination]

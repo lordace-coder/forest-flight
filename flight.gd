@@ -55,6 +55,8 @@ var nest_predator: Node3D
 var watch_mother := false
 var ring_index := 0
 var danger := 0.0
+var hawk_aim := Vector3.INF
+var hawk_windup := 0.0
 var stamina := 1.0
 var hunger := 1.0
 var hydration := 1.0
@@ -202,7 +204,7 @@ func _ready() -> void:
 	hawk = make_bird("hawk", Vector3(-25, 20, -66), 1.65)
 	camera = Camera3D.new()
 	camera.fov = 67
-	camera.far = 450
+	camera.far = 265
 	add_child(camera)
 	camera.current = true
 	sound = AudioStreamPlayer.new()
@@ -602,8 +604,8 @@ func can_glide(speed: float) -> bool:
 
 func perch_sites(at: Vector3) -> PackedVector3Array:
 	var sites: PackedVector3Array = world.branches_near(at)
-	sites.append(Woodland.HOME + Vector3.UP * 0.33)
-	sites.append(Woodland.NEW_NEST + Vector3.UP * 0.33)
+	sites.append(world.home + Vector3.UP * 0.33)
+	sites.append(world.river_nest + Vector3.UP * 0.33)
 	if family.home.is_finite():
 		sites.append(family.home)
 	if lineage_nest.is_finite():
@@ -777,17 +779,10 @@ func update_water_danger(delta: float) -> void:
 		water_danger = 0.0
 		return
 	water_danger = ecology.water_threat
-	if life >= Life.FLOWER and ecology.kite_can_strike() and ecology.kite.position.distance_to(player.position) < 1.25:
-		water_danger = 1.0
-	if water_danger < 1.0 and not ecology.water_strike:
-		return
-	var cause := "river pike" if ecology.water_strike else "hunting bird"
-	if not take_predator_hit(60.0, cause):
-		return
 	if not ecology.water_strike:
-		ecology.kite_struck()
-		motion += Vector3.UP * 4.0 + facing * 3.0
-		water_danger = 0.0
+		return
+	var cause := "river pike"
+	if not take_predator_hit(60.0, cause):
 		return
 	var bank: Vector3 = world.bank_point(player.position, 3.5)
 	bank.y = world.ground_at(bank) + 0.3
@@ -832,6 +827,9 @@ func return_to_nest() -> void:
 	empty_food_time = 0.0
 	hunger_notice = false
 	var home := species_nest()
+	world.terrain.refresh(home)
+	world.terrain.warm_up()
+	wildlife.pressure_break(12.0)
 	player.position = home + Vector3.UP * 0.35
 	player.visible = not first_person
 	facing = Vector3.FORWARD
@@ -847,7 +845,7 @@ func return_to_nest() -> void:
 	water_danger = 0.0
 	regional_danger = 0.0
 	start_camera()
-	show_message("Back at your nest. Your progress is safe.")
+	show_message("Back at your nest in " + travel.NAMES[travel.index] + ".")
 
 func update_water_needs(delta: float) -> void:
 	var at: Vector3 = player.position
@@ -1170,9 +1168,11 @@ func feed_carried_food() -> void:
 		show_message("Get closer to a chick to feed it." if mate_bond >= 2 else "Get closer to your mate to share food.")
 
 func species_nest() -> Vector3:
+	if family.home.is_finite():
+		return family.home
 	if lineage_nest.is_finite():
 		return lineage_nest
-	return Woodland.HOME if species == "sparrow" else Woodland.NEW_NEST
+	return world.home if species == "sparrow" else world.river_nest
 
 func hatch_kingfisher() -> void:
 	clear_food()
@@ -1300,7 +1300,7 @@ func accept_bloom(kind: String) -> void:
 
 func bloom_markers() -> Array[Dictionary]:
 	var result: Array[Dictionary] = [
-		{"kind": "kingfisher", "position": Woodland.BLOOM, "unlocked": unlocked_species.has("kingfisher")}
+		{"kind": "kingfisher", "position": world.river_bloom, "unlocked": unlocked_species.has("kingfisher")}
 	]
 	for kind in world.evolution_blooms:
 		result.append({
@@ -1352,10 +1352,13 @@ func update_hawk(delta: float) -> void:
 		noticed = true
 		var exposed := player.position.z < -43.0 and player.position.distance_to(Woodland.COVER) > 6.5
 		if exposed and grace <= 0 and elapsed >= wildlife.player_safe_until:
-			var lead := Vector3(motion.x, 0, motion.z).limit_length(15.0) * 0.14
-			target = player.position + lead + Vector3.UP * 0.32
+			if not hawk_aim.is_finite():
+				hawk_aim = player.position + motion.limit_length(14.0) * 0.7
+				hawk_windup = 0.60
+			hawk_windup -= delta
+			target = hawk_aim if hawk_windup <= 0 else hawk.position
 			danger = clampf(1.0 - hawk.position.distance_to(player.position) / 23.0, 0.16, 1.0)
-			if hawk.position.distance_to(player.position) < 1.45:
+			if hawk_windup <= 0 and hawk.position.distance_to(player.position) < 1.05:
 				player.position = Vector3(0, 5.9, -40.5)
 				hawk.position = patrol + Vector3.UP * 8.0
 				motion = Vector3.ZERO
@@ -1365,7 +1368,11 @@ func update_hawk(delta: float) -> void:
 				chirp(245, 0.22)
 				if respawn_timer <= 0.0:
 					show_message("The hawk caught you. Health %d%%. Dive toward the ferns." % roundi(health))
+			elif hawk.position.distance_to(hawk_aim) < 0.55 or hawk_windup < -2.1:
+				grace = 8.0
+				hawk_aim = Vector3.INF
 		else:
+			hawk_aim = Vector3.INF
 			danger = move_toward(danger, 0.0, delta * 1.5)
 	var direction := target - hawk.position
 	var hawk_speed := 7.5

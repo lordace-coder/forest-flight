@@ -25,6 +25,10 @@ enum Phase { REST, FLY_TO_TWIG, PICK_TWIG, RETURN_TWIG, FLY_TO_FOOD, SEARCH, RET
 enum HuntMode { PATROL, STALK, CHASE, SEARCH, RECOVER }
 
 class Hunt:
+	var strike_line := Vector3.ZERO
+	var strike_goal := Vector3.ZERO
+	var windup := 0.0
+	var ground_attack := false
 	var hunger := 0.65
 	var stamina := 1.0
 	var mode := HuntMode.PATROL
@@ -947,7 +951,8 @@ func hunt_step(predator: Node3D, kind: String, hunt: Hunt, patrol: Vector3, acti
 			if hunt.sense <= 0 or (distance < 1.5 and hunt.lost == 0.0):
 				hunt.sense = 0.12
 				if can_track(predator, kind, at, true):
-					hunt.last_seen = at
+					if not hunt.player or hunt.mode != HuntMode.CHASE:
+						hunt.last_seen = at
 					hunt.lost = 0.0
 				else:
 					hunt.lost += 0.12
@@ -959,14 +964,37 @@ func hunt_step(predator: Node3D, kind: String, hunt: Hunt, patrol: Vector3, acti
 					if hunt.alert >= 0.56 or (not hunt.player and distance < 1.15):
 						hunt.mode = HuntMode.CHASE
 						hunt.timer = 5.2 if ground else 6.4
+						if hunt.player:
+							# Commit to one pass. Anticipate steady flight but never steer
+							# back onto a bird that banks or dives after the warning.
+							hunt.ground_attack = ground
+							hunt.windup = 0.44 if ground else 0.38
+							var lead_time := minf(1.25, hunt.windup + distance / (chase_speed * 0.85))
+							hunt.last_seen = at + observer_velocity.limit_length(18.0) * lead_time
+							hunt.strike_line = predator.position.direction_to(hunt.last_seen)
+							hunt.strike_goal = hunt.last_seen + hunt.strike_line * (2.0 if ground else 5.0)
+							hunt.timer = hunt.windup + clampf(distance / chase_speed + 0.6, 0.65, 2.0)
+							game.chirp(540, 0.16)
 				if hunt.player and hunt.alert > threat:
 					threat = hunt.alert
 					threat_name = kind
 				target = hunt.last_seen
 				if hunt.mode == HuntMode.CHASE:
 					speed = chase_speed
-					if hunt.lost == 0.0:
-						var velocity: Vector3 = observer_velocity if hunt.player else hunt.quarry.get_meta("velocity", Vector3.ZERO)
+					if hunt.player:
+						hunt.windup -= delta
+						target = hunt.strike_goal
+						speed *= 0.85
+						var offset := at - predator.position
+						if hunt.windup > 0.0:
+							speed = minf(speed * 0.20, maxf(0, distance - 3.0))
+						elif distance < (0.99 if ground else 1.10) and hunt.lost == 0.0 and can_track(predator,kind,at,true):
+							take_quarry(predator,kind,hunt)
+						elif offset.dot(hunt.strike_line) < -1.2 or predator.position.distance_to(target) < 0.55 or hunt.lost > 0.0:
+							start_search(hunt)
+							hunt.stamina = minf(hunt.stamina, 0.25)
+					elif hunt.lost == 0.0:
+						var velocity: Vector3 = hunt.quarry.get_meta("velocity", Vector3.ZERO)
 						var lead := clampf(distance / chase_speed * 0.64, 0.0, 0.70) * smoothstep(1.2, 5.0, distance)
 						target = at + velocity.limit_length(34.0) * lead
 						if distance < (1.18 if ground else 1.45):

@@ -143,9 +143,10 @@ mat3 align_to_vector(vec3 normal) {
 
 // Forest Flight cuts its waterways out in the terrain fragment shader.
 uniform vec3 ponds[4];
+uniform int region_index = 0;
+#include "res://channel.gdshaderinc"
 bool wet_bank(vec2 p) {
-	float bends = smoothstep(173.0, 325.0, abs(p.y));
-	float river = 31.0 + 5.0 * sin(p.y * 0.046) + bends * (44.0 * sin(p.y * 0.009) + 23.0 * sin(p.y * 0.017));
+	float river = channel_x(p.y);
 	if (abs(p.x - river) < 4.45) { return true; }
 	for (int i = 0; i < 4; i++) {
 		if (distance(p, ponds[i].xy) < ponds[i].z + 0.45) { return true; }

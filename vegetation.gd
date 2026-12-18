@@ -31,7 +31,7 @@ func _init() -> void:
 # Each spray starts inside the opaque crown and grows out along a bough.
 func spray_mesh(pine: bool) -> ArrayMesh:
 	var mesh := surface()
-	for i in range(16):
+	for i in range(11):
 		var heading := radial(i * 2.39996)
 		var side := heading.cross(Vector3.UP)
 		var root := heading * 0.08
@@ -110,15 +110,15 @@ func radial(angle: float) -> Vector3:
 
 func pine_mesh() -> Mesh:
 	var mesh := surface()
-	for i in range(14):
-		var angle := i * TAU / 14.0
+	for i in range(9):
+		var angle := i * TAU / 9.0
 		var direction := radial(angle)
 		var side := radial(angle + PI * 0.5)
 		var length := 0.70 + 0.14 * sin(i * 18.2) + 0.18 * (i % 2)
 		var apex := Vector3(0.012, 0.51, 0.01)
 		var tip := direction * length - Vector3.UP * (0.32 + 0.115 * cos(i * 5.1))
-		var left := radial(angle - PI / 14) * 0.55 - Vector3.UP * 0.22
-		var right := radial(angle + PI / 14) * 0.55 - Vector3.UP * 0.22
+		var left := radial(angle - PI / 9) * 0.55 - Vector3.UP * 0.22
+		var right := radial(angle + PI / 9) * 0.55 - Vector3.UP * 0.22
 		var ridge := direction * length * 0.61 - Vector3.UP * 0.019
 		var normal := direction + Vector3.UP * 0.74
 		triangle(mesh, apex, left, ridge, 0.90, normal - side * 0.38)
@@ -132,7 +132,7 @@ func crown_mesh() -> Mesh:
 	var mesh := surface()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 139
-	for i in range(7):
+	for i in range(4):
 		var angle := i * 2.399
 		var center := radial(angle) * rng.randf_range(0.18, 0.34)
 		center.y = rng.randf_range(-0.15, 0.13)
@@ -159,7 +159,7 @@ func meadow_mesh() -> Mesh:
 	var mesh := surface()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2804
-	for i in range(38):
+	for i in range(19):
 		var direction := radial(i * 2.399)
 		var start := direction * rng.randf_range(0.0, 0.76) - Vector3.UP * 0.12
 		var width := direction.cross(Vector3.UP) * rng.randf_range(0.016, 0.036)

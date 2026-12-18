@@ -1,4 +1,5 @@
 # Recreate the two outer regions from a scratch checkout only.
+# Verify baked_peaks and baked_plains before copying their .res files to peaks and plains.
 # godot --headless --path . --script res://tools/bake_regions.gd
 extends SceneTree
 
@@ -10,7 +11,8 @@ func _initialize() -> void:
 func bake() -> void:
 	var source := Woodland.new()
 	for region in ["peaks", "plains"]:
-		var target: String = "res://" + region
+		source.region_index = 1 if region == "peaks" else 2
+		var target: String = "res://baked_" + region
 		if DirAccess.dir_exists_absolute(target):
 			printerr("Refusing to overwrite an existing region: ", target)
 			quit(1)
@@ -36,7 +38,8 @@ func bake() -> void:
 				var x := (i - 512) * 3.0
 				var at := Vector3(x, 0, z)
 				var shore := source.shore_gap(at)
-				var outside := smoothstep(22.0, 88.0, Vector2(x, z - 11.0).length())
+				var base := Vector2(-286,155) if region == "peaks" else Vector2(315,-225)
+				var outside := smoothstep(8.0, 49.0, Vector2(x,z).distance_to(base))
 				var water_mask := smoothstep(5.5, 100.0 if region == "peaks" else 34.0, shore)
 				var coarse := broad.get_noise_2d(x, z)
 				var detail := fine.get_noise_2d(x, z)
@@ -51,7 +54,7 @@ func bake() -> void:
 					# Shallow grassland swells and occasional bluffs around the outer rim.
 					elevation = 3.8 + 4.1 * coarse + 1.5 * sin(x * 0.033 + z * 0.017) + detail * 0.8
 					elevation += smoothstep(0.26, 0.67, coarse) * 8.0
-				var outer := smoothstep(920.0, 1350.0, maxf(absf(x), absf(z)))
+				var outer := smoothstep(650.0, 995.0, maxf(absf(x), absf(z)))
 				elevation += outer * (82.0 if region == "peaks" else 24.0) * (0.84 + coarse * 0.44)
 				height.set_pixel(i, j, Color(-0.15 + maxf(0.0, elevation) * outside * water_mask, 0, 0))
 		var maps: Array[Image] = [height, null, null]
@@ -61,7 +64,7 @@ func bake() -> void:
 			return
 		DirAccess.make_dir_recursive_absolute(target)
 		terrain.data.save_directory(target)
-		print("CHECK: ", region, " regions ", terrain.data.get_region_count(), " gateway ", terrain.data.get_height(Vector3(820,0,0)))
+		print("CHECK: ", region, " regions ", terrain.data.get_region_count(), " gateway ", terrain.data.get_height(Vector3(610,0,0)))
 		terrain.queue_free()
 		await process_frame
 	source.free()

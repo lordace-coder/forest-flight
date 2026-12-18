@@ -97,7 +97,7 @@ func enter_region(index: int, away_seconds: float) -> void:
 		for sex in ["Female","Male"]:
 			var side := 1.0 if sex == "Female" else -1.0
 			for kind in ["sparrow", "kingfisher"]:
-				var spot := (Woods.HOME if kind == "sparrow" else Woods.NEW_NEST) + Vector3(side * 7.0, 0, -5)
+				var spot: Vector3 = (water.home if kind == "sparrow" else water.river_nest) + Vector3(side * 7.0, 0, -5)
 				if water.water_at(spot):
 					spot = water.bank_point(spot, 2.0)
 				spot.y = water.ground_at(spot) + 1.2
@@ -340,17 +340,26 @@ func populate_flock() -> void:
 	hunters.erase("hawk")
 	songbirds.shuffle()
 	hunters.shuffle()
-	var species := songbirds.slice(0, roundi((songbirds.size() + 4) * Habitats.WILDLIFE_DENSITY) - 4)
+	if region_index == 1:
+		songbirds = ["raven","jay","swift","thrush","woodpecker"]
+		hunters = ["eagle","falcon","owl"]
+	elif region_index == 2:
+		songbirds = ["oriole","dove","magpie","finch","swallow"]
+		hunters = ["harrier","kestrel","goshawk"]
+	var species := songbirds.slice(0, roundi(16 * Habitats.WILDLIFE_DENSITY) - 4)
 	species.append_array(hunters.slice(0, roundi(RAPTORS.size() * Habitats.WILDLIFE_DENSITY) - 1))
 	species.shuffle()
 	var arrivals := 0
 	for i in range(species.size()):
 		var perch := Vector3(randf_range(-14, 14), 0, -5.0 - 98.6 * i / (species.size() - 1))
 		if species[i] == "kingfisher":
-			perch = Woods.NEW_NEST
-		elif region_index > 0 and species[i] not in RAPTORS and arrivals < 3:
-			perch = arrival_home(arrivals)
-			arrivals += 1
+			perch = water.river_nest
+		elif region_index > 0:
+			if species[i] not in RAPTORS and arrivals < 3:
+				perch = arrival_home(arrivals)
+				arrivals += 1
+			else:
+				perch += water.home
 		make_wild_bird(species[i], perch)
 	kite = make_wild_bird("hawk", Vector3(42, 0, -96) if region_index == 0 else arrival_home(3))
 	kite.scale = Vector3.ONE * 1.65
@@ -753,19 +762,26 @@ func simulate_water_hunt(delta: float, time: float, bird_position: Vector3) -> v
 		var pool: float = predator.get_meta("pool")
 		var z := pool + sin(time * 0.17 + pool) * 8.4
 		var target := Vector3(water.river_center(z) + sin(time * 0.51) * 1.03, -1.64, z)
-		var active_hunt := time >= float(predator.get_meta("ready", 0.0))
+		var active_hunt: bool = time >= float(predator.get_meta("ready", 0.0)) and time >= game.wildlife.player_safe_until and game.wildlife.player_pursuit == null
 		var exposure: float = predator.get_meta("alarm")
-		if active_hunt and bird_position.y < 0.26 and predator.position.distance_to(bird_position) < 6.2 and absf(water.current_at(bird_position).z) > 0.1:
-			exposure = minf(2.0, exposure + delta)
-			if exposure > 0.85:
+		if active_hunt and exposure >= 0.85:
+			exposure += delta
+			target = predator.get_meta("strike_point")
+			if exposure > 1.12 and predator.position.distance_to(bird_position) < 0.72:
+				water_strike = true
+				predator.set_meta("ready", time + randf_range(25.0, 43.0))
+				exposure = 0.0
+			elif exposure >= 1.85:
+				predator.set_meta("ready", time + randf_range(12.0, 18.0))
+				exposure = 0.0
+		elif active_hunt and bird_position.y < 0.26 and predator.position.distance_to(bird_position) < 6.2 and absf(water.current_at(bird_position).z) > 0.1:
+			exposure += delta
+			if exposure >= 0.85:
 				target = bird_position + Vector3.DOWN * 0.27
-				if exposure > 1.12 and predator.position.distance_to(bird_position) < 0.72:
-					water_strike = true
-					predator.set_meta("ready", time + randf_range(25.0, 43.0))
-					exposure = 0.0
-			water_threat = maxf(water_threat, exposure / 2.0)
+				predator.set_meta("strike_point", target)
 		else:
-			exposure = maxf(0.0, exposure - delta * 1.45)
+			exposure = maxf(0.0, exposure - delta * 1.45) if active_hunt else 0.0
+		water_threat = maxf(water_threat, minf(1.0, exposure / 1.12))
 		predator.set_meta("alarm", exposure)
 		var direction := target - predator.position
 		if Vector2(direction.x, direction.z).length_squared() > 0.01:

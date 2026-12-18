@@ -71,7 +71,11 @@ The goshawk, owl, falcon, eagle, kestrel and harrier can hunt birds and hares. A
 
 Press E to drink while moving slowly at a pond edge or riverbank. The river carries birds downstream. Ponds have still water. If a sparrow gets soaked, steer and paddle to the bank, then wait for its wings to dry before taking off. The kingfisher is better suited to diving. A few deep river pools have predators that occasionally hunt near the surface.
 
-The starter route stays in the same place. Beyond it, seeded terrain and trees fill a valley about 1.9 km across. The game streams detailed ground, foliage, and perches near the player and uses simpler terrain in the distance. The green-and-gold HUD also works with a mouse or touch and has a live compass and minimap.
+Each region is 1.28 km across. After hatching at the riverside egg, open the map (M or touch), choose east or west and fly across that border above the trees. Sparrow Valley, Eagle Peaks and Golden Plains have separate rivers, roosts and local wildlife. Your mate travels with you. Returning during the same session restores local residents, nests and food timers. Closing the game clears this regional history.
+
+On a rush warning, bank or dive across the attack line, or climb to avoid a ground hunter. Predators commit to their aim and need time to recover after a miss.
+
+The game streams detailed ground, foliage, and perches near the player and uses simpler terrain in the distance. The green-and-gold HUD also works with a mouse or touch and has a live compass and minimap.
 
 ## Terrain and sky
 

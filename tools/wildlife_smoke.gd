@@ -64,7 +64,7 @@ func run() -> void:
 		game.player.position = game.activities.gates[0].position
 		game.activities.step(0.1)
 	check(game.activities.gates.is_empty() and game.activities.record < 1.0, "Course did not finish")
-	for location in [Vector3(-690, 4, -520), Vector3(340, 8, 390), Vector3(920, 2, 840)]:
+	for location in [Vector3(-590, 4, -520), Vector3(340, 8, 390), Vector3(580, 2, 540)]:
 		game.elapsed += 1.0
 		game.foraging.update(location, game.elapsed, 0.05)
 		var patch: Node3D = game.foraging.cells.values()[0]
