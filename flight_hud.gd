@@ -22,6 +22,8 @@ const CONFIRM_RECT := Rect2(648, 502, 244, 49)
 const CANCEL_RECT := Rect2(388, 502, 244, 49)
 const WORLD_MAP_RECT := Rect2(252, 106, 776, 482)
 const MAP_CLOSE := Rect2(995, 50, 46, 40)
+const WEST := Rect2(252, 596, 365, 43)
+const EAST := Rect2(663, 596, 365, 43)
 const SPECIES_COLUMNS := 6
 const WORLD_EXTENT := 1920.0
 const BLOOM_INK := Color("ffa9e8")
@@ -103,6 +105,9 @@ func _process(_delta: float) -> void:
 
 func _input(event: InputEvent) -> void:
 	if not is_instance_valid(game) or not game.started:
+		return
+	if game.travel.busy:
+		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if handle_key(event.physical_keycode):
@@ -202,12 +207,23 @@ func pause_game() -> void:
 	clear_pointers()
 
 func back() -> void:
+	if game.travel.busy:
+		return
+	if dialog == "travel":
+		game.travel.stay()
+		return
 	if dialog.is_empty():
 		pause_game()
 	else:
 		close_dialog()
 
 func handle_key(key: Key) -> bool:
+	if dialog == "map" and key in [KEY_LEFT, KEY_RIGHT]:
+		track_route(-1 if key == KEY_LEFT else 1)
+		return true
+	if dialog == "travel" and key in [KEY_ENTER, KEY_KP_ENTER]:
+		game.travel.depart()
+		return true
 	if key == KEY_T and dialog.is_empty() and not get_tree().paused:
 		game.activities.toggle_course()
 		return true
@@ -272,8 +288,21 @@ func open_bloom(kind: String) -> void:
 	offered_bloom = kind
 	open_dialog("bloom")
 
+func track_route(side: int) -> void:
+	close_dialog()
+	game.travel.select_route(side)
+
 func press_dialog(at: Vector2) -> void:
+	if dialog == "travel":
+		if CONFIRM_RECT.has_point(at):
+			game.travel.depart()
+		elif CANCEL_RECT.has_point(at) or DIALOG_CLOSE.has_point(at):
+			game.travel.stay()
+		return
 	if dialog == "map":
+		if WEST.has_point(at) or EAST.has_point(at):
+			track_route(-1 if WEST.has_point(at) else 1)
+			return
 		if MAP_CLOSE.has_point(at):
 			close_dialog()
 			return
@@ -284,6 +313,7 @@ func press_dialog(at: Vector2) -> void:
 			var label_at := bloom_label_position(marker.kind, point)
 			if at.distance_to(point) < 17.0 or Rect2(label_at - Vector2(44, 17), Vector2(88, 24)).has_point(at):
 				game.pinned_bloom = "" if game.pinned_bloom == marker.kind else marker.kind
+				game.travel.route = 0
 				return
 		return
 	var close := MAP_CLOSE if dialog == "generation" else DIALOG_CLOSE
@@ -332,6 +362,14 @@ func _draw() -> void:
 	if not is_instance_valid(game) or not game.started:
 		return
 	draw_set_transform(Vector2.ZERO, 0.0, art_scale)
+	if game.travel.busy:
+		draw_rect(Rect2(0,0,1280,720), Color("132d2b"))
+		for i in range(7):
+			var x := 640.0 + (i - 3) * 55.0
+			wing(Vector2(x, 255 + abs(i - 3) * 19), 0.55, GOLD if i == 3 else PALE)
+		words(game.travel.stage, Vector2(640, 393), 35, IVORY, true)
+		words("M I G R A T I O N", Vector2(640, 437), 17, GOLD, true)
+		return
 	draw_status()
 	draw_compass()
 	draw_map()
@@ -392,6 +430,16 @@ func draw_dialog() -> void:
 	panel(close, 9)
 	words("×", close.get_center() + Vector2(0, 8), 26, IVORY, true)
 	match dialog:
+		"travel":
+			var destination: int = game.travel.neighbor(game.travel.crossing)
+			words("Cross into " + game.travel.NAMES[destination] + "?", Vector2(640,218), 27, IVORY, true)
+			words(game.travel.DESCRIPTION[destination], Vector2(640,259), 18, GOLD, true)
+			wing(Vector2(640,315), 0.86, PALE)
+			words("Your mate travels with you. Nests stay here.", Vector2(640,391), 18, IVORY, true)
+			words("Wildlife keeps living while you are away.", Vector2(640,423), 16, PALE, true)
+			words("Return through the opposite border.", Vector2(640,451), 16, PALE, true)
+			option_button(CANCEL_RECT, "Stay", false)
+			option_button(CONFIRM_RECT, "Migrate", true)
 		"generation": draw_generation_dialog()
 		"bloom": draw_bloom_dialog()
 		"controls": draw_control_guide()
@@ -439,7 +487,7 @@ func map_projection(at: Vector3) -> Vector2:
 	return WORLD_MAP_RECT.get_center() + Vector2(at.x / WORLD_EXTENT * WORLD_MAP_RECT.size.x, at.z / WORLD_EXTENT * WORLD_MAP_RECT.size.y)
 
 func draw_world_map() -> void:
-	words("Evolution flowers", Vector2(640, 81), 27, IVORY, true)
+	words(game.travel.NAMES[game.travel.index], Vector2(640, 81), 27, IVORY, true)
 	draw_rect(WORLD_MAP_RECT, Color("426943"))
 	for i in range(1, 8):
 		var x := WORLD_MAP_RECT.position.x + WORLD_MAP_RECT.size.x * i / 8.0
@@ -475,11 +523,19 @@ func draw_world_map() -> void:
 		words("Mate  %d m" % roundi(distance), Vector2(294, 78), 17, IVORY)
 	draw_circle(player, 5.5, IVORY, true, -1.0, true)
 	draw_circle(player, 8.0, Color("342d1f"), false, 2.0, true)
-	words("North ↑    ·    Pink diamonds show flowers    ·    Rings show unlocks    ·    White dot marks you", Vector2(640, 615), 15, PALE, true)
-	var instruction := "Tap a flower to track it in flight. The kingfisher follows the story."
+	for side in [-1,1]:
+		var rect := WEST if side == -1 else EAST
+		var route: String = game.travel.NAMES[game.travel.neighbor(side)]
+		var arrow := "←  West   ·   " if side < 0 else "East  →   ·   "
+		option_button(rect, arrow + route, game.travel.route == side)
+	var instruction := "Choose a route or a pink flower to track. Fly to the border to migrate."
+	if not game.travel.unlocked():
+		instruction = "Routes open after the riverside hatch. Tap a flower to track it."
+	elif game.travel.route != 0:
+		instruction = "Fly 3 m above ground at the border. Select the same route to cancel."
 	if not game.pinned_bloom.is_empty():
 		instruction = "Tracking %s in place of your mission. Tap it again to stop tracking." % game.pinned_bloom.capitalize()
-	words(instruction, Vector2(640, 653), 17, GOLD, true)
+	words(instruction, Vector2(640, 666), 16, GOLD, true)
 
 func bloom_label_position(kind: String, point: Vector2) -> Vector2:
 	match kind:

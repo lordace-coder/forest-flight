@@ -13,6 +13,7 @@ const RINGS := [Vector3(0, 4, -6), Vector3(6, 6.1, -21), Vector3(-3, 6.5, -38)]
 const PONDS := [Vector3(-30, -31, 10.0), Vector3(73, -131, 17.5), Vector3(-229, 34, 22.0), Vector3(254, -293, 26.0)]
 
 var rng := RandomNumberGenerator.new()
+var region_index := 0
 var flower: Node3D
 var evolution_blooms := {}
 var nests: Array[Node3D] = []
@@ -29,12 +30,12 @@ var sky_environment: Environment
 var sky_day := 0
 var sky_clock := 0.0
 
-func build() -> void:
-	rng.seed = 73045
+func build(arrival := HOME) -> void:
+	rng.seed = 73045 + 177 * region_index
 	make_sky()
 	terrain = Terrain.new()
 	add_child(terrain)
-	terrain.start(self, HOME)
+	terrain.start(self, arrival)
 	make_flower()
 	add_species_bloom("thrush", Vector3(-228, 0, -103), Color("ffbd64"))
 	add_species_bloom("woodpecker", Vector3(224, 0, -180), Color("ef846b"))
@@ -57,8 +58,9 @@ func build() -> void:
 	for pond in PONDS:
 		make_pond(pond)
 	make_branching_trees()
-	make_trees()
-	make_meadow()
+	if region_index == 0:
+		make_trees()
+		make_meadow()
 	make_nest(HOME)
 	make_nest(NEW_NEST)
 	for center in RINGS:
@@ -74,6 +76,7 @@ func build() -> void:
 		glow.emission = Color("ffba51")
 		glow.emission_energy_multiplier = 0.55
 		waymarks.append(marker)
+		marker.visible = region_index == 0
 
 func make_sky() -> void:
 	atmosphere = Sky3D.new()
@@ -95,7 +98,7 @@ func make_sky() -> void:
 	atmosphere.sky.moon_size = 0.043
 	atmosphere.sky.sun_light_color = Color("fff3da")
 	atmosphere.sky.atm_night_tint = Color("344e72")
-	atmosphere.sky.ground_color = Color("6c8482")
+	atmosphere.sky.ground_color = [Color("6c8482"), Color("7892ac"), Color("bc9e65")][region_index]
 	atmosphere.sky.cirrus_size = 0.84
 	atmosphere.sky.cirrus_intensity = 1.25
 	atmosphere.sky.cumulus_size = 0.64
@@ -130,7 +133,8 @@ func update_daylight(time: float, delta: float, _viewpoint := Vector3.ZERO) -> v
 	night = sun_direction.y < -0.10
 	var daylight := smoothstep(-0.2, 0.32, sun_direction.y)
 	var dusk := 1.0 - smoothstep(0.0, 0.34, absf(sun_direction.y))
-	var haze := Color("34465f").lerp(Color("b8d2df"), daylight)
+	var mist: Color = [Color("b8d2df"), Color("b4cdea"), Color("f2dcb0")][region_index]
+	var haze := Color("34465f").lerp(mist, daylight)
 	sky_environment.fog_light_color = haze.lerp(Color("efb88a"), dusk * 0.54)
 	sky_environment.ambient_light_energy = lerpf(0.60, 0.90, daylight)
 	sky_environment.ambient_light_color = Color("809dc8").lerp(Color("dfecff"), daylight)
@@ -305,19 +309,20 @@ func make_meadow() -> void:
 
 func scatter_understory(tile: Node3D, key: Vector2i) -> void:
 	var local := RandomNumberGenerator.new()
-	local.seed = hash(Vector3i(key.x, key.y, Terrain.SEED + 26))
+	local.seed = hash(Vector3i(key.x, key.y, Terrain.SEED + 26 + region_index * 331))
 	var grass: Array[Transform3D] = []
 	var fronds: Array[Transform3D] = []
 	var rocks: Array[Transform3D] = []
 	var corner := Vector2(key) * Terrain.TILE
-	for i in range(98):
+	var patches: int = [98, 70, 84][region_index]
+	for i in range(patches):
 		var center := corner + Vector2(local.randf(), local.randf()) * Terrain.TILE
 		var anchor := Vector3(center.x, 0, center.y)
 		if near_bloom(anchor, 5.6):
 			continue
 		var shore := shore_gap(anchor)
-		var is_rock := i % 11 == 0
-		var is_fern := not is_rock and (i % 5 == 0 or shore < 8.0)
+		var is_rock := i % (4 if region_index == 1 else 11) == 0
+		var is_fern := not is_rock and ((region_index != 2 and i % 5 == 0) or shore < 8.0)
 		var count := 4 if is_rock or is_fern else 11
 		for j in range(count):
 			var yaw := TAU * local.randf()
@@ -335,7 +340,8 @@ func scatter_understory(tile: Node3D, key: Vector2i) -> void:
 				fronds.append(Transform3D(shape.scaled_local(Vector3.ONE * scale_factor), point))
 			else:
 				grass.append(Transform3D(shape.scaled_local(Vector3(1.52, 1.06, 1.52) * scale_factor), point))
-	batch(foliage.tuft, grass, Color("8e9d52"), 0.08, tile)
+	var tuft_color: Color = [Color("8e9d52"), Color("748369"), Color("d8ac4f")][region_index]
+	batch(foliage.tuft, grass, tuft_color, 0.08, tile)
 	batch(foliage.fern, fronds, Color("628636"), 0.11, tile)
 	batch(foliage.stone, rocks, Color("858376"), 0.0, tile)
 
@@ -450,6 +456,10 @@ func make_flower() -> void:
 
 func add_species_bloom(species: String, at: Vector3, color: Color) -> void:
 	# Find a level patch near each landmark, favouring high ground for soaring birds.
+	if region_index == 1:
+		at = Vector3(-at.z, 0, at.x)
+	elif region_index == 2:
+		at = Vector3(at.z, 0, -at.x)
 	var best := INF
 	var origin := at
 	for i in range(33):
@@ -465,6 +475,8 @@ func add_species_bloom(species: String, at: Vector3, color: Color) -> void:
 		if cost < best:
 			best = cost
 			at = point
+	if best == INF:
+		at = bank_point(origin, 4.0)
 	at.y = ground_at(at) + 0.95
 	var plant := blossom(at, color)
 	plant.hide()

@@ -26,6 +26,21 @@ func setup(owner: Node3D) -> void:
 	game = owner
 	craft.game = owner
 
+func depart() -> void:
+	# Release local foraging and practice targets before the scene is replaced.
+	clear_patch(food)
+	food = null
+	hunt_time = 0.0
+	craft.raid_warning = false
+	craft.last_source = Vector3.INF
+	if is_instance_valid(twig_supply):
+		twig_supply.queue_free()
+	twig_supply = null
+	for chick: Node3D in game.chicks:
+		for field in ["prey", "refuge", "practice_goal"]:
+			if chick.has_meta(field):
+				chick.remove_meta(field)
+
 func reset() -> void:
 	craft.reset()
 	lose_mate()
@@ -197,7 +212,9 @@ func move_mate(delta: float) -> void:
 		return
 	if nestkeeper and not game.clutch.is_empty():
 		task = Task.INCUBATE
-		move_companion(mate, at_nest, 6.0, delta)
+		var settle := anchor + Vector3(cos(game.elapsed*0.71)*0.27, 0.24, sin(game.elapsed*0.71)*0.27)
+		if move_companion(mate, settle, 6.0, delta):
+			mate.rotation.x = -0.19 - 0.18 * pow(maxf(0.0, sin(game.elapsed * 2.1)), 4.0)
 		return
 	match task:
 		Task.SCOUT:
@@ -252,12 +269,10 @@ func move_mate(delta: float) -> void:
 				rest_time = randf_range(1.8, 4.3)
 		_:
 			rest_time -= delta
-			if not is_instance_valid(hungry_chick()):
+			if rest_time > 0.0 or not is_instance_valid(hungry_chick()):
 				game.ecology.roam(mate, anchor, delta)
 				return
-			move_companion(mate, at_nest, 5.4, delta)
-			if rest_time <= 0.0 and is_instance_valid(hungry_chick()):
-				task = Task.SCOUT
+			task = Task.SCOUT
 
 func move_companion(bird: Node3D, target: Vector3, speed: float, delta: float) -> bool:
 	var difference := target - bird.position
@@ -435,6 +450,11 @@ func update_chicks(delta: float) -> void:
 			chick.position = spot + hop
 			chick.pose(delta, nearby and bob > 0.5, 0.25)
 			chick.rotation.x = bob * (0.25 if nearby else -0.12)
+			var target: Vector3 = game.player.position if nearby else spot + Vector3(cos(arc), 0, sin(arc))
+			if is_instance_valid(game.mate) and game.mate.position.distance_to(spot) < 2.0:
+				target = game.mate.position
+			var heading := target - chick.position
+			chick.rotation.y = lerp_angle(chick.rotation.y, atan2(-heading.x, -heading.z), 1.0 - exp(-delta * 4.5))
 			if nearby and age > float(chick.get_meta("next_call", INF)):
 				chick.get_meta("call").play()
 				chick.set_meta("next_call", age + randf_range(5.5, 10.0))
@@ -442,7 +462,7 @@ func update_chicks(delta: float) -> void:
 		var hunter: Node3D = game.ecology.find_threat(chick, 10.0)
 		if is_instance_valid(hunter):
 			var refuge: Vector3 = chick.get_meta("refuge", Vector3.INF)
-			if not refuge.is_finite():
+			if not refuge.is_finite() or chick.position.distance_squared_to(refuge) < 0.3:
 				refuge = game.wildlife.escape_goal(chick.position, hunter)
 				chick.set_meta("refuge", refuge)
 			move_companion(chick, refuge, 10.0, delta)

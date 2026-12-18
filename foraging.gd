@@ -13,6 +13,20 @@ var fish: Array[Node3D] = []
 var foliage: Dictionary[Vector2i, Node3D] = {}
 var next_check := 0.0
 
+func leave_region() -> Dictionary:
+	for site in cells:
+		var patch := cells[site]
+		if patch.has_meta("returns") and float(patch.get_meta("returns")) > game.elapsed:
+			depleted[site] = patch.get_meta("returns")
+	var snapshot := depleted
+	depleted = {}
+	center = Vector2i.MAX
+	next_check = 0.0
+	fish.clear()
+	foliage.clear()
+	cells.clear()
+	return snapshot
+
 func update(observer: Vector3, time: float, delta: float) -> void:
 	if time >= next_check:
 		next_check = time + 0.23
@@ -71,7 +85,7 @@ func stream(key: Vector2i) -> void:
 
 func make_patch(site: Vector2i) -> void:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash(Vector3i(site.x, site.y, Terrain.SEED + 402))
+	rng.seed = hash(Vector3i(site.x, site.y, Terrain.SEED + 402 + game.travel.index * 7919))
 	var at := Vector3(site.x * CELL + rng.randf_range(3, 17), 0, site.y * CELL + rng.randf_range(3, 17))
 	var river: float = game.world.river_center(at.z)
 	if floori(river / CELL) == site.x:

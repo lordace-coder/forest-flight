@@ -33,6 +33,7 @@ enum Forage { REST, CRUISE, LAND, PECK, TAKEOFF, HOME, LOST }
 
 var life: Life = Life.NESTLING
 var world: Node3D
+var travel := preload("res://migration.gd").new()
 var ecology: Node3D
 var wildlife: Node3D
 var family := Family.new()
@@ -170,6 +171,7 @@ var game_hud: Control
 var touch_interact := false
 
 func _ready() -> void:
+	travel.game = self
 	RenderingServer.set_default_clear_color(Color("8fbca8"))
 	world = Woodland.new()
 	add_child(world)
@@ -220,6 +222,8 @@ func make_bird(species: String, at: Vector3, size: float) -> Node3D:
 	return bird
 
 func _physics_process(delta: float) -> void:
+	if travel.busy:
+		return
 	elapsed += delta
 	world.update_daylight(elapsed, delta, camera.position)
 	weather.step(delta)
@@ -243,7 +247,7 @@ func _physics_process(delta: float) -> void:
 	if recovery_delay <= 0 and motion.length() < 2.0 and hunger > 0.40 and hydration > 0.40 and absf(player.position.y - perch_height()) < 0.18:
 		health = minf(100.0, health + delta * 3.2)
 	foraging.update(player.position, elapsed, delta)
-	wildlife.step(delta, elapsed, player.position, life != Life.NESTLING and hit_grace <= 0.0, motion)
+	wildlife.step(delta, elapsed, player.position, life not in [Life.NESTLING, Life.HAWK] and hit_grace <= 0.0, motion)
 	regional_danger = wildlife.threat
 	regional_predator = wildlife.threat_name
 	if is_instance_valid(wildlife.attacker):
@@ -291,6 +295,7 @@ func _physics_process(delta: float) -> void:
 	update_camera(delta)
 	if life != Life.NESTLING and respawn_timer <= 0:
 		activities.step(delta)
+		travel.step()
 	update_hud(delta)
 
 func begin() -> void:
@@ -350,7 +355,8 @@ func interact_from_hud() -> void:
 
 func habitat_name() -> String:
 	var kind: Habitats.Kind = world.terrain.habitat_at(player.position)
-	return "" if kind == Habitats.Kind.STARTER else Habitats.name_for(kind)
+	var region: String = travel.NAMES[travel.index]
+	return region if kind == Habitats.Kind.STARTER else region + " · " + Habitats.name_for(kind)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and started and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
@@ -444,6 +450,7 @@ func feed_chick() -> void:
 		update_mission()
 		return
 	life = Life.FLEDGLING
+	nest_predator.hide()
 	watch_mother = false
 	world.waymarks[0].show()
 	show_message("Your wings are ready. Hold Space to lift off.")
@@ -766,13 +773,21 @@ func resolve_strike(delta: float) -> void:
 
 func update_water_danger(delta: float) -> void:
 	ecology.simulate_water_hunt(delta, elapsed, player.position)
+	if elapsed < wildlife.player_safe_until or hit_grace > 0.0:
+		water_danger = 0.0
+		return
 	water_danger = ecology.water_threat
-	if life >= Life.FLOWER and player.position.y < 3.6 and ecology.kite.position.distance_to(player.position) < 1.25:
+	if life >= Life.FLOWER and ecology.kite_can_strike() and ecology.kite.position.distance_to(player.position) < 1.25:
 		water_danger = 1.0
 	if water_danger < 1.0 and not ecology.water_strike:
 		return
 	var cause := "river pike" if ecology.water_strike else "hunting bird"
 	if not take_predator_hit(60.0, cause):
+		return
+	if not ecology.water_strike:
+		ecology.kite_struck()
+		motion += Vector3.UP * 4.0 + facing * 3.0
+		water_danger = 0.0
 		return
 	var bank: Vector3 = world.bank_point(player.position, 3.5)
 	bank.y = world.ground_at(bank) + 0.3
@@ -788,6 +803,7 @@ func take_predator_hit(amount: float, source: String) -> bool:
 		return false
 	roosting = false
 	health = maxf(0.0, health - amount)
+	wildlife.pressure_break(15.0)
 	hit_grace = 2.8
 	recovery_delay = 16.0
 	stamina = maxf(0.14, stamina - 0.21)
@@ -1327,12 +1343,15 @@ func update_predator_alert() -> void:
 		chirp(290.0, 0.17)
 
 func update_hawk(delta: float) -> void:
+	if life > Life.HAWK:
+		hawk.hide()
+		return
 	var patrol := Vector3(sin(elapsed * 0.62) * 23, 15 + sin(elapsed * 0.86) * 3, -61 + cos(elapsed * 0.57) * 17)
 	var target := patrol
 	if life == Life.HAWK:
 		noticed = true
 		var exposed := player.position.z < -43.0 and player.position.distance_to(Woodland.COVER) > 6.5
-		if exposed and grace <= 0:
+		if exposed and grace <= 0 and elapsed >= wildlife.player_safe_until:
 			var lead := Vector3(motion.x, 0, motion.z).limit_length(15.0) * 0.14
 			target = player.position + lead + Vector3.UP * 0.32
 			danger = clampf(1.0 - hawk.position.distance_to(player.position) / 23.0, 0.16, 1.0)
@@ -1448,6 +1467,8 @@ func update_mission() -> void:
 func objective() -> Vector3:
 	if not activities.gates.is_empty():
 		return activities.gates[0].position
+	if travel.route != 0:
+		return travel.waypoint()
 	if life != Life.NESTLING and world.evolution_blooms.has(pinned_bloom):
 		return world.evolution_blooms[pinned_bloom].position
 	match life:
@@ -1506,10 +1527,11 @@ func update_hud(delta: float) -> void:
 			hint.text = "A/D Steer   X Dive   SPACE Surface   E Strike fish   Q Focus   V View"
 		hint.modulate = Color.WHITE
 	marker.visible = not activities.gates.is_empty() or (life != Life.NESTLING and not has_fish) or (life == Life.NESTLING and forage_phase == Forage.LOST) or (species == "kingfisher" and is_instance_valid(fish_target)) or is_instance_valid(courtship) or (has_fish and not bloom_track.is_empty()) or family.chicks_ready
+	marker.visible = marker.visible or travel.route != 0
 	if not marker.visible:
 		return
 	var point: Vector3 = courtship.position + Vector3.UP * 0.35 if is_instance_valid(courtship) else objective()
-	if not activities.gates.is_empty():
+	if not activities.gates.is_empty() or travel.route != 0:
 		point = objective()
 	var screen := get_viewport().get_visible_rect().size
 	var projected := camera.unproject_position(point)
@@ -1519,6 +1541,8 @@ func update_hud(delta: float) -> void:
 	var is_bloom := not pinned_bloom.is_empty() or life == Life.FLOWER or (has_fish and not bloom_track.is_empty() and not is_instance_valid(fish_target) and not is_instance_valid(courtship))
 	var distance := roundi(player.position.distance_to(point))
 	marker.text = "E  STRIKE" if in_reach else ("INSPECT BLOOM" if is_bloom and distance < 4 else ("◆  BLOOM  %d m" % distance if is_bloom else "◆  %d m" % distance))
+	if travel.route != 0:
+		marker.text = "%s  ·  %d m" % [travel.NAMES[travel.neighbor(travel.route)], distance]
 	if not activities.gates.is_empty():
 		marker.text = "GATE %d / 7   ·   %d m" % [8 - activities.gates.size(), distance]
 	marker.modulate = Color("c1ffe5") if in_reach else (Color("ffafd9") if is_bloom else Color.WHITE)

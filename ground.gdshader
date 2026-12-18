@@ -14,6 +14,7 @@ uniform int _region_map[1024];
 uniform highp sampler2DArray _height_maps : repeat_disable;
 uniform sampler2D soil_noise : repeat_enable, filter_linear_mipmap;
 uniform vec3 ponds[4];
+uniform int region_index = 0;
 varying vec3 world_at;
 varying vec3 surface_up;
 
@@ -77,8 +78,21 @@ void fragment() {
 	vec3 grass = mix(vec3(0.125, 0.235, 0.125), vec3(0.49, 0.565, 0.26), smoothstep(0.15, 0.8, canopy * 0.64 + moss * 0.36));
 	vec3 earth = mix(vec3(0.245, 0.196, 0.128), vec3(0.47, 0.375, 0.215), litter);
 	vec3 bank = mix(vec3(0.32, 0.26, 0.18), vec3(0.69, 0.605, 0.425), smoothstep(0.0, 1.3, shore + litter * 0.38));
+	vec3 granite = vec3(0.34, 0.345, 0.32);
+	if (region_index == 1) {
+		grass *= vec3(0.63, 0.78, 0.98);
+		float ridge = smoothstep(22.0, 44.0, world_at.y + 9.0 * (moss - 0.5));
+		stone = max(stone, ridge);
+		granite = mix(vec3(0.24, 0.28, 0.32), vec3(0.44, 0.46, 0.49), canopy);
+		float snow = smoothstep(45.0, 55.0, world_at.y + litter * 6.0);
+		granite = mix(granite, vec3(0.85, 0.9, 0.96), snow * smoothstep(0.73, 0.95, surface_up.y));
+	} else if (region_index == 2) {
+		vec3 hay = mix(vec3(0.39, 0.32, 0.09), vec3(0.85, 0.66, 0.27), moss * 0.7 + canopy * 0.3);
+		grass = mix(grass, hay, smoothstep(4.0, 19.0, shore));
+		earth *= vec3(1.3, 1.14, 0.85);
+	}
 	vec3 ground = mix(grass, earth, exposed * 0.82);
-	ground = mix(ground, vec3(0.34, 0.345, 0.32), stone);
+	ground = mix(ground, granite, stone);
 	ground = mix(bank, ground, smoothstep(0.65, 1.5 + 2.0 * moss, shore + litter * 0.68));
 	ALBEDO = ground * (0.58 + 0.40 * litter + 0.44 * grain);
 	ROUGHNESS = mix(0.48, 0.96, smoothstep(0.0, 1.5, shore));

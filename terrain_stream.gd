@@ -3,6 +3,7 @@ extends Node3D
 const Habitats = preload("res://habitats.gd")
 const TILE := 112.0
 const Valley = preload("res://valley.tscn")
+const REGION_PATHS := ["res://valley", "res://peaks", "res://plains"]
 const RADIUS := 2
 const DISTANT_RADIUS := 4
 const SEED := 148921
@@ -23,8 +24,10 @@ func start(woodland: Node3D, at: Vector3) -> void:
 	# Terrain3D owns both rendered heights and the heights used for gameplay.
 	# Its physics collider is off because flight, swimming and foraging sample the data directly.
 	valley = Valley.instantiate()
+	valley.data_directory = REGION_PATHS[world.region_index]
 	add_child(valley)
 	valley.material.set_shader_param("ponds", PackedVector3Array(world.PONDS))
+	valley.material.set_shader_param("region_index", world.region_index)
 	if DisplayServer.get_name() != "headless":
 		plant_grass()
 	pine = CylinderMesh.new()
@@ -97,7 +100,9 @@ func refresh(at: Vector3) -> void:
 			for x in range(-radius, radius + 1):
 				var key := center + Vector2i(x, z)
 				if maxi(absi(x), absi(z)) == radius:
-					if not active.has(key) or (radius <= RADIUS and not active[key].get_meta("detail")):
+					# Downgrade tiles once they leave the detail ring. Otherwise every
+					# visited strip keeps the expensive grass and branch geometry.
+					if not active.has(key) or (radius <= RADIUS) != active[key].get_meta("detail"):
 						wanted.append(key)
 
 func tile_distance(key: Vector2i) -> int:
@@ -114,10 +119,14 @@ func height_at(x: float, z: float) -> float:
 	return valley.data.get_height(Vector3(clampf(x, -EDGE, EDGE), 0, clampf(z, -EDGE, EDGE)))
 
 func habitat_at(at: Vector3) -> Habitats.Kind:
-	if absf(at.x) < 138.0 and at.z > -212.0 and at.z < 48.0:
+	if world.region_index == 0 and absf(at.x) < 138.0 and at.z > -212.0 and at.z < 48.0:
 		return Habitats.Kind.STARTER
 	if world.shore_gap(at) < 25.0:
 		return Habitats.Kind.WILLOW
+	if world.region_index == 1:
+		return Habitats.Kind.ALPINE if height_at(at.x, at.z) > 31.0 else Habitats.Kind.PINE
+	if world.region_index == 2:
+		return Habitats.Kind.SCRUB if sin(at.x * 0.012) + cos(at.z * 0.015) > 0.76 else Habitats.Kind.PRAIRIE
 	if at.x < -65.0 and sin(at.z * 0.006 + at.x * 0.004) < 0.29:
 		return Habitats.Kind.BIRCH
 	if height_at(at.x, at.z) > 12.6 or at.z < -480.0:
@@ -134,7 +143,7 @@ func build_tile(key: Vector2i) -> void:
 	active[key] = tile
 	var corner := Vector2(key) * TILE
 	var rng := RandomNumberGenerator.new()
-	rng.seed = int(hash(Vector3i(key.x, key.y, SEED)))
+	rng.seed = int(hash(Vector3i(key.x, key.y, SEED + 673 * world.region_index)))
 	var trunks: Array[Transform3D] = []
 	var crowns: Array[Transform3D] = []
 	var leaves: Array[Transform3D] = []
@@ -143,20 +152,33 @@ func build_tile(key: Vector2i) -> void:
 	var mid := corner + Vector2.ONE * TILE * 0.5
 	var habitat := habitat_at(Vector3(mid.x, 0, mid.y))
 	var density := 51 if habitat == Habitats.Kind.PINE else (32 if habitat == Habitats.Kind.BIRCH else 40)
+	if world.region_index == 1:
+		density = 19 if habitat == Habitats.Kind.ALPINE else 42
+	elif world.region_index == 2:
+		density = 10 if habitat == Habitats.Kind.PRAIRIE else 27
 	if not detailed:
 		density /= 3
 	for i in range(density):
 		var at := corner + Vector2(rng.randf_range(2.0, TILE - 2.0), rng.randf_range(2.0, TILE - 2.0))
-		if (absf(at.x) < 174.0 and at.y > -243.0 and at.y < 48.0) or world.shore_gap(Vector3(at.x, 0, at.y)) < 3.4:
+		if (world.region_index == 0 and absf(at.x) < 174.0 and at.y > -243.0 and at.y < 48.0) or world.shore_gap(Vector3(at.x, 0, at.y)) < 3.4:
 			continue
 		var base := Vector3(at.x, height_at(at.x, at.y), at.y)
+		if world.region_index != 0 and absf(at.x) < 75 and at.y > -165 and at.y < 36:
+			if world.blocks_landing(base) or base.distance_to(world.HOME) < 6.0 or base.distance_to(world.NEW_NEST) < 6.0:
+				continue
 		var tree_kind := habitat_at(base)
 		var h := rng.randf_range(6.5, 17.2)
 		var spread := rng.randf_range(1.55, 3.3)
 		var angle := rng.randf() * TAU
 		if world.near_bloom(base, 3.8):
 			continue
-		var conifer := tree_kind == Habitats.Kind.PINE or tree_kind == Habitats.Kind.STARTER
+		var conifer := tree_kind in [Habitats.Kind.PINE, Habitats.Kind.STARTER, Habitats.Kind.ALPINE]
+		if tree_kind == Habitats.Kind.ALPINE:
+			h *= 0.76
+			spread *= 0.83
+		elif tree_kind in [Habitats.Kind.PRAIRIE, Habitats.Kind.SCRUB]:
+			h *= 0.72
+			spread *= 1.4
 		if tree_kind == Habitats.Kind.WILLOW:
 			h *= 0.80
 			spread *= 1.25
@@ -176,12 +198,17 @@ func build_tile(key: Vector2i) -> void:
 				var crown_offset := Vector3(cos(sweep) * spread * 0.49, h * (0.73 + lobe * 0.038), sin(sweep) * spread * 0.49)
 				var shape := Basis(Vector3.UP, sweep).scaled_local(Vector3(spread * 1.76, h * (0.55 if tree_kind == Habitats.Kind.WILLOW else 0.38), spread * 1.7))
 				leaves.append(Transform3D(shape, base + crown_offset))
-		if detailed and i % 11 == 0:
+		var branch_interval := 5 if world.region_index == 2 else 11
+		if detailed and i % branch_interval == 0:
 			var branch := base + Vector3.UP * (h * 0.35)
 			var tip := branch + Vector3(cos(angle) * 3.4, 0.55, sin(angle) * 3.4)
+			if world.region_index == 1 and height_at(tip.x, tip.z) > tip.y - 1.0:
+				tip = branch - (tip - branch) + Vector3.UP * 1.1
 			world.stick(branch, tip, 0.26, 0.065, tile)
 			for step in range(2, 7):
-				local_perches.append(branch.lerp(tip, step / 6.0) + Vector3.UP * 0.25)
+				var site := branch.lerp(tip, step / 6.0) + Vector3.UP * 0.25
+				if world.region_index != 1 or site.y > height_at(site.x, site.z) + 0.9:
+					local_perches.append(site)
 	# Do not offer NPCs or the player a landing inside another tree.
 	for i in range(local_perches.size() - 1, -1, -1):
 		var site := local_perches[i]
