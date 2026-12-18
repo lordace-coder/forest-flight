@@ -1,5 +1,7 @@
 extends Node3D
 
+const Foraging = preload("res://foraging.gd")
+const Raptor = preload("res://raptor.gd")
 const Bird = preload("res://bird.gd")
 const Woodland = preload("res://woodland.gd")
 const Ecosystem = preload("res://ecology.gd")
@@ -105,6 +107,40 @@ var skill_cooldown := 0.0
 var call_cooldown := 0.0
 var player_sex := "Female"
 var species := "sparrow"
+var pinned_bloom := ""
+var hunt_target: Node3D
+var activities := preload("res://activities.gd").new()
+var weather := preload("res://weather.gd").new()
+var hunting := Raptor.new()
+var foraging := Foraging.new()
+
+# Speed, lift, turning rate, wingbeat interval, glide sink and flight ceiling.
+const TRAITS := {
+	"finch": [15.0, 3.2, 3.4, 0.19, 1.32, 26.0],
+	"jay": [18.5, 4.0, 2.8, 0.26, 1.1, 33.0],
+	"swallow": [23.0, 3.1, 3.3, 0.21, 0.82, 35.0],
+	"raven": [20.0, 4.7, 2.3, 0.32, 0.74, 44.0],
+	"swift": [26.0, 3.7, 2.9, 0.23, 0.62, 48.0],
+	"dove": [17.5, 4.1, 2.7, 0.24, 1.16, 31.0],
+	"magpie": [18.0, 4.0, 3.0, 0.25, 1.05, 36.0],
+	"oriole": [19.0, 3.6, 2.95, 0.22, 0.92, 32.0],
+	"goshawk": [25.0, 4.6, 2.75, 0.31, 0.87, 45.0],
+	"owl": [19.0, 4.5, 2.85, 0.30, 0.72, 38.0],
+	"falcon": [31.0, 4.6, 2.05, 0.29, 0.87, 51.0],
+	"eagle": [24.0, 5.7, 1.85, 0.38, 0.52, 57.0],
+	"kestrel": [21.5, 3.9, 3.1, 0.24, 0.80, 39.0],
+	"harrier": [23.5, 4.2, 2.65, 0.28, 0.68, 41.0],
+}
+
+func specs_for(kind: String) -> Dictionary:
+	if not TRAITS.has(kind):
+		return {"sparrow": SPARROW, "kingfisher": KINGFISHER, "thrush": THRUSH, "woodpecker": WOODPECKER}[kind]
+	var traits: Array = TRAITS[kind]
+	return {
+		"speed": traits[0], "lift": traits[1], "turn": traits[2], "beat_delay": traits[3],
+		"glide_sink": traits[4], "ceiling": traits[5], "thrust": traits[0] * traits[3] * 0.67,
+		"glide_height": 2.6, "glide_speed": 3.4, "beat_cost": traits[3] * 0.12,
+	}
 var courtship: Node3D
 var mate: Node3D
 var mate_bond := 0
@@ -140,11 +176,19 @@ func _ready() -> void:
 	world.build()
 	ecology = Ecosystem.new()
 	add_child(ecology)
+	ecology.game = self
 	ecology.populate(world)
 	wildlife = Wildlife.new()
 	add_child(wildlife)
+	wildlife.game = self
 	wildlife.setup(world, ecology)
+	hunting.game = self
+	foraging.game = self
 	family.setup(self)
+	add_child(activities)
+	activities.game = self
+	add_child(weather)
+	weather.setup(self)
 	player = make_bird("sparrow", Woodland.HOME + Vector3.UP * 0.42, 0.51)
 	mother = make_bird("sparrow", Woodland.HOME + Vector3(-5, 2, -4), 0.92)
 	worm_in_beak = Node3D.new()
@@ -178,6 +222,7 @@ func make_bird(species: String, at: Vector3, size: float) -> Node3D:
 func _physics_process(delta: float) -> void:
 	elapsed += delta
 	world.update_daylight(elapsed, delta, camera.position)
+	weather.step(delta)
 	ecology.simulate(delta, elapsed, player if species == "kingfisher" else null)
 	world.terrain.update(player.position)
 	if not started:
@@ -196,6 +241,7 @@ func _physics_process(delta: float) -> void:
 	recovery_delay = maxf(0.0, recovery_delay - delta)
 	if recovery_delay <= 0 and motion.length() < 2.0 and hunger > 0.40 and hydration > 0.40 and absf(player.position.y - perch_height()) < 0.18:
 		health = minf(100.0, health + delta * 3.2)
+	foraging.update(player.position, elapsed, delta)
 	wildlife.step(delta, elapsed, player.position, life != Life.NESTLING and hit_grace <= 0.0, motion)
 	regional_danger = wildlife.threat
 	regional_predator = wildlife.threat_name
@@ -203,7 +249,8 @@ func _physics_process(delta: float) -> void:
 		var hit_from: Vector3 = wildlife.attacker.position
 		var escape: Vector3 = player.position - hit_from
 		var kind: String = wildlife.attacker_kind
-		if take_predator_hit(46.0 if kind in ["fox", "goshawk"] else 36.0, kind):
+		var damage := 72.0 if kind in ["fox", "goshawk", "eagle", "viper"] else 55.0
+		if take_predator_hit(damage, kind):
 			motion += Vector3(escape.x, 0, escape.z).normalized() * 8.1 + Vector3.UP * 2.3
 			if respawn_timer > 0.0:
 				update_hud(delta)
@@ -225,7 +272,9 @@ func _physics_process(delta: float) -> void:
 		fly(delta)
 		var before := life
 		advance_mission(delta, pressed)
-		if pressed and life == before:
+		if is_raptor():
+			hunting.track(delta)
+		if pressed and life == before and game_hud.dialog.is_empty():
 			ground_interact()
 		update_hunger(delta)
 		if respawn_timer > 0.0:
@@ -239,6 +288,8 @@ func _physics_process(delta: float) -> void:
 	update_hawk(delta)
 	update_predator_alert()
 	update_camera(delta)
+	if life != Life.NESTLING and respawn_timer <= 0:
+		activities.step(delta)
 	update_hud(delta)
 
 func begin() -> void:
@@ -431,7 +482,7 @@ func fly_step(delta: float, input_direction: Vector2, flap_held: bool, diving: b
 	boost_active = boost and not perched and not diving_underwater and brake < 0.1
 	beat_timer = maxf(0.0, beat_timer - delta)
 	beat_pose = maxf(0.0, beat_pose - delta)
-	var skill_turn := 1.72 if species in ["sparrow", "thrush"] and skill_timer > 0 else 1.0
+	var skill_turn := 1.72 if species in ["sparrow", "thrush", "finch", "oriole", "goshawk", "harrier"] and skill_timer > 0 else 1.0
 	facing = facing.rotated(Vector3.UP, -steer * delta * float(flight_specs.turn) * skill_turn * (0.84 if diving else 1.0)).normalized()
 	if in_channel and species != "kingfisher" and player.position.y <= 0.25 and (wetness >= 0.32 or not flap_held):
 		paddle_step(delta, horizontal, throttle, brake)
@@ -476,8 +527,14 @@ func fly_step(delta: float, input_direction: Vector2, flap_held: bool, diving: b
 		horizontal = horizontal.move_toward(horizontal.limit_length(limit), delta * 37.0)
 	motion.x = horizontal.x
 	motion.z = horizontal.z
+	if skill_timer > 0 and not perched and not flap_held and not diving:
+		if species == "kestrel":
+			motion = Vector3.ZERO
+		elif species in ["eagle", "raven"]:
+			motion.y = maxf(motion.y, 2.5)
 	var previous := player.position
-	player.position = slide_off_trunks(previous, previous + motion * delta)
+	var drift := weather.wind if not perched and not diving_underwater else Vector3.ZERO
+	player.position = slide_off_trunks(previous, previous + (motion + drift) * delta)
 	var landed := not flap_held and not boost_active and not perched and try_landing(previous, brake, diving)
 	if landed:
 		motion = Vector3.ZERO
@@ -665,6 +722,9 @@ func advance_mission(delta: float, use: bool) -> void:
 			var regional_fish: Node3D = wildlife.find_fish(player.position, facing, 14.0 if skill_timer > 0 else 7.0)
 			if is_instance_valid(regional_fish) and (not is_instance_valid(fish_target) or regional_fish.position.distance_to(player.position) < fish_target.position.distance_to(player.position)):
 				fish_target = regional_fish
+			var local_fish := foraging.find_fish(player.position, facing, 14.0 if skill_timer > 0 else 7.0)
+			if is_instance_valid(local_fish) and (not is_instance_valid(fish_target) or local_fish.position.distance_to(player.position) < fish_target.position.distance_to(player.position)):
+				fish_target = local_fish
 			if strike_time > 0:
 				resolve_strike(delta)
 			if use and (over_channel(player.position) or is_instance_valid(fish_target)):
@@ -710,7 +770,7 @@ func update_water_danger(delta: float) -> void:
 	if water_danger < 1.0 and not ecology.water_strike:
 		return
 	var cause := "river pike" if ecology.water_strike else "hunting bird"
-	if not take_predator_hit(34.0, cause):
+	if not take_predator_hit(60.0, cause):
 		return
 	var bank: Vector3 = world.bank_point(player.position, 3.5)
 	bank.y = world.ground_at(bank) + 0.3
@@ -727,7 +787,7 @@ func take_predator_hit(amount: float, source: String) -> bool:
 	roosting = false
 	health = maxf(0.0, health - amount)
 	hit_grace = 2.8
-	recovery_delay = 8.0
+	recovery_delay = 16.0
 	stamina = maxf(0.14, stamina - 0.21)
 	last_threat = source
 	if health <= 0.0:
@@ -737,6 +797,10 @@ func take_predator_hit(amount: float, source: String) -> bool:
 	return true
 
 func begin_respawn(message: String) -> void:
+	activities.clear_course()
+	hunting.clear()
+	strike_target = null
+	strike_time = 0.0
 	roosting = false
 	if not carried_food.is_empty():
 		choose_food_action(1)
@@ -792,7 +856,10 @@ func update_hunger(delta: float) -> void:
 		hunger_notice = false
 	elif not hunger_notice and hunger > 0.0:
 		hunger_notice = true
-		show_message("Low food. Catch and swallow a fish soon." if species == "kingfisher" else "Low food. Find and swallow seeds or worms soon.")
+		if is_raptor():
+			show_message("Low food. Strike a bird or hare and swallow your catch.")
+		else:
+			show_message("Low food. Catch and swallow a fish soon." if species == "kingfisher" else "Low food. Find and swallow seeds or worms soon.")
 	if hunger > 0.0:
 		empty_food_time = 0.0
 		return
@@ -812,11 +879,41 @@ func update_hunger(delta: float) -> void:
 	if health <= 0.0:
 		begin_respawn("You starved. Returning to your nest…")
 
+func lose_bird(bird: Node3D) -> void:
+	if not is_instance_valid(bird) or bird.is_queued_for_deletion():
+		return
+	if bird == courtship:
+		courtship = null
+	if bird == mate:
+		family.lose_mate()
+		mate = null
+		mate_bond = 0
+		show_message("Your mate was taken. Call again to find another partner.")
+	ecology.lose_bird(bird)
+
+func is_raptor() -> bool:
+	return species in Raptor.KINDS
+
+func hunt_range() -> float:
+	return float(Raptor.RANGE.get(species, 0.0)) + (2.0 if skill_timer > 0 else 0.0)
+
+func can_strike() -> bool:
+	return is_raptor() and hunting.ready()
+
+func ability_name() -> String:
+	return {
+		"goshawk": "Ambush", "owl": "Silent flight", "eagle": "Thermal lift",
+		"falcon": "Power dive", "kestrel": "Hover", "harrier": "Low sweep",
+		"kingfisher": "Fish focus", "woodpecker": "Bark grip", "raven": "Thermal lift",
+		"swift": "Tailwind", "swallow": "Tailwind", "dove": "Burst climb",
+		"jay": "Burst climb", "magpie": "Tailwind",
+	}.get(species, "Quick bank")
+
 func use_species_skill() -> void:
 	if life == Life.NESTLING or skill_cooldown > 0.0:
 		return
 	skill_cooldown = 5.0
-	if species in ["sparrow", "thrush"]:
+	if species in ["sparrow", "thrush", "finch", "oriole"]:
 		skill_timer = 0.85
 		motion.x *= 0.72
 		motion.z *= 0.72
@@ -829,9 +926,24 @@ func use_species_skill() -> void:
 			show_message("Bark grip. Rest here to recover your energy.")
 		else:
 			show_message("Fly close to a branch to grip it.")
-	else:
+	elif species == "kingfisher":
 		skill_timer = 4.0
 		show_message("Fish focus. Look along the river for a target marker.")
+	else:
+		skill_timer = 2.5
+		match species:
+			"owl":
+				skill_timer = 4.0
+			"kestrel":
+				motion = Vector3.ZERO
+			"falcon":
+				motion = facing * 34.0 + Vector3.DOWN * 9.0
+			"eagle", "raven", "dove", "jay":
+				motion.y = 9.2
+				beat_timer = 0.0
+			_:
+				motion += facing * (11.0 if is_raptor() else 8.0)
+		show_message(ability_name() + (" active. Close in and strike with E." if is_raptor() else " active."))
 
 func bird_call() -> void:
 	if call_cooldown > 0.0:
@@ -841,7 +953,10 @@ func bird_call() -> void:
 	if life == Life.NESTLING or (life == Life.KINGFISHER and not has_fish) or (life == Life.GENERATION and generation_meals < 2):
 		return
 	if is_instance_valid(mate):
-		show_message("Your mate answers." if mate.position.distance_to(player.position) < 14.0 else "Your mate is farther away.")
+		if player_sex == "Female":
+			family.request_meal()
+		else:
+			show_message("Your mate answers." if mate.position.distance_to(player.position) < 14.0 else "Your mate is farther away.")
 		return
 	courtship = ecology.courtship_candidate(species, player_sex, player.position, 25.0)
 	if is_instance_valid(courtship):
@@ -857,7 +972,7 @@ func ground_interact() -> void:
 		return
 	if life == Life.FLOWER and player.position.distance_to(Woodland.BLOOM) < 3.8:
 		return
-	if life >= Life.KINGFISHER:
+	if life != Life.NESTLING:
 		for kind in world.evolution_blooms:
 			var plant: Node3D = world.evolution_blooms[kind]
 			if not unlocked_species.has(kind) and plant.position.distance_to(player.position) < 3.8:
@@ -865,6 +980,9 @@ func ground_interact() -> void:
 				return
 	if family.chicks_ready and family.home.is_finite() and player.position.distance_to(family.home) < 2.5:
 		game_hud.open_generations()
+		return
+	if can_strike():
+		hunting.strike()
 		return
 	var shore: float = world.shore_gap(player.position)
 	var courting_nearby := is_instance_valid(courtship) and courtship.position.distance_to(player.position) < 3.1
@@ -878,14 +996,16 @@ func ground_interact() -> void:
 		for item in food_drops:
 			if item.position.distance_to(player.position) < 1.15:
 				var kind: String = item.get_meta("kind")
-				if kind == "fish" and species != "kingfisher":
+				if (kind == "fish" and species != "kingfisher") or (is_raptor() != (kind == "meat")):
 					continue
 				food_drops.erase(item)
 				item.queue_free()
 				carry_food(kind)
 				return
-		if player.position.y <= perch_height() + 0.70 and species != "kingfisher":
-			var kind: String = wildlife.forage_at(player.position)
+		if player.position.y <= perch_height() + 0.70 and species != "kingfisher" and not is_raptor():
+			var kind: String = foraging.forage(player.position, elapsed)
+			if kind.is_empty():
+				kind = wildlife.forage_at(player.position)
 			if kind.is_empty() and player.position.y <= 1.05:
 				kind = ecology.forage_at(player.position, elapsed)
 			if not kind.is_empty():
@@ -900,7 +1020,10 @@ func ground_interact() -> void:
 		mate_bond = 1
 		mate.set_meta("bonded", true)
 		chirp(1050, 0.34)
-		show_message("Bond 1. Carry food to your mate and use Feed to share it.")
+		if player_sex == "Female":
+			family.request_meal()
+		else:
+			show_message("Bond 1. Carry food to your mate and use Feed to share it.")
 		return
 	if (not is_instance_valid(mate) or mate_bond < 2 or family.home.is_finite()) and try_roost():
 		return
@@ -908,7 +1031,7 @@ func ground_interact() -> void:
 		return
 	if mate_bond < 2:
 		if player.position.distance_to(mate.position) <= 4.6:
-			show_message("Carry food back and use J to feed your mate.")
+			show_message("Call for a meal with F." if player_sex == "Female" else "Carry food back and use J to feed your mate.")
 		return
 	if eggs_laid:
 		if player_sex == "Female" and family.home.is_finite() and player.position.distance_to(family.home) < 2.3 and not clutch.is_empty():
@@ -945,6 +1068,12 @@ func draw_food(parent: Node3D, at: Vector3, kind: String) -> Node3D:
 	parent.add_child(food)
 	food.position = at
 	match kind:
+		"meat":
+			Bird.ellipsoid(food, Vector3.ZERO, Vector3(0.41, 0.27, 0.39), Color("aa5043"))
+			Bird.ellipsoid(food, Vector3(0.19, 0, 0), Vector3(0.23, 0.12, 0.14), Color("efd4ad"))
+		"berry":
+			Bird.ellipsoid(food, Vector3.ZERO, Vector3.ONE * 0.24, Color("e05958"))
+			Bird.ellipsoid(food, Vector3(0.07, 0.13, 0), Vector3(0.24, 0.05, 0.10), Color("9fc445"))
 		"fish":
 			Bird.ellipsoid(food, Vector3.ZERO, Vector3(0.67, 0.24, 0.29), Color("b7dbc0"))
 			Bird.ellipsoid(food, Vector3(0.39, 0, 0), Vector3(0.22, 0.29, 0.1), Color("73ab93"))
@@ -968,7 +1097,7 @@ func choose_food_action(action: int) -> void:
 		0:
 			var food := carried_food
 			clear_food()
-			hunger = minf(1.0, hunger + (0.55 if food == "fish" else 0.33))
+			hunger = minf(1.0, hunger + (0.55 if food in ["fish", "meat"] else 0.33))
 			empty_food_time = 0.0
 			stamina = minf(1.0, stamina + 0.18)
 			digest_clock = 13.0 + fposmod(elapsed, 9.0)
@@ -1005,6 +1134,9 @@ func feed_carried_food() -> void:
 		clear_food()
 		show_message("You fed a chick.")
 		family.feed_chick(chick)
+		return
+	if player_sex == "Female" and is_instance_valid(mate) and mate_bond == 1:
+		family.request_meal()
 		return
 	if is_instance_valid(mate) and mate_bond == 1 and mate.position.distance_to(player.position) <= 4.6:
 		clear_food()
@@ -1085,7 +1217,10 @@ func start_generation(kind: String, sex: String = "") -> void:
 	if sex in ["Female", "Male"]:
 		player_sex = sex
 	life = Life.GENERATION
-	flight_specs = {"sparrow": SPARROW, "kingfisher": KINGFISHER, "thrush": THRUSH, "woodpecker": WOODPECKER}[species]
+	flight_specs = specs_for(species)
+	hunting.clear()
+	skill_timer = 0.0
+	skill_cooldown = 0.0
 	has_fish = true
 	fish_target = null
 	strike_target = null
@@ -1101,7 +1236,7 @@ func start_generation(kind: String, sex: String = "") -> void:
 	update_mission()
 
 func update_blooms() -> void:
-	if life < Life.KINGFISHER:
+	if life == Life.NESTLING:
 		return
 	var nearest := INF
 	bloom_track = ""
@@ -1112,9 +1247,11 @@ func update_blooms() -> void:
 			continue
 		var distance := plant.position.distance_to(player.position)
 		plant.visible = distance < 360.0
-		if distance < nearest:
+		if distance < nearest and (life >= Life.KINGFISHER or distance < 6.0):
 			nearest = distance
 			bloom_track = kind
+	if world.evolution_blooms.has(pinned_bloom):
+		bloom_track = pinned_bloom
 
 func accept_bloom(kind: String) -> void:
 	if unlocked_species.has(kind):
@@ -1131,6 +1268,9 @@ func accept_bloom(kind: String) -> void:
 		if plant.position.distance_to(player.position) < 4.0:
 			unlocked_species.append(kind)
 			plant.hide()
+			if pinned_bloom == kind:
+				pinned_bloom = ""
+			bloom_track = ""
 			chirp(1050, 0.38)
 			show_message("%s unlocked for future hatchlings." % kind.capitalize())
 
@@ -1193,7 +1333,7 @@ func update_hawk(delta: float) -> void:
 				hawk.position = patrol + Vector3.UP * 8.0
 				motion = Vector3.ZERO
 				grace = 3.2
-				take_predator_hit(31.0, "hawk")
+				take_predator_hit(52.0, "hawk")
 				stamina = maxf(stamina, 0.74)
 				chirp(245, 0.22)
 				if respawn_timer <= 0.0:
@@ -1290,11 +1430,18 @@ func update_mission() -> void:
 			badge.text = "%s  /  GEN %d" % [species.to_upper(), generation]
 			mission.text = "Explore and raise a family" if generation_meals >= 2 else "Grow your fledgling"
 			detail.text = "Find blossoms, forage, or call for a mate." if generation_meals >= 2 else "Swallow two meals.  %d / 2" % generation_meals
+			if is_raptor():
+				mission.text = "Hunt the valley" if generation_meals >= 2 else "Catch two meals"
+				detail.text = "E to strike nearby prey. G to eat your catch."
 	stamina_bar.visible = life != Life.NESTLING
 	flight_readout.visible = life != Life.NESTLING
 	marker.visible = life != Life.NESTLING and not has_fish
 
 func objective() -> Vector3:
+	if not activities.gates.is_empty():
+		return activities.gates[0].position
+	if life != Life.NESTLING and world.evolution_blooms.has(pinned_bloom):
+		return world.evolution_blooms[pinned_bloom].position
 	match life:
 		Life.NESTLING:
 			if forage_phase == Forage.LOST:
@@ -1333,7 +1480,7 @@ func update_hud(delta: float) -> void:
 		elif wetness > 0.4 and species == "sparrow":
 			flight_state = "WET WINGS"
 		elif skill_timer > 0:
-			flight_state = "QUICK BANK" if species == "sparrow" else "FISH FOCUS"
+			flight_state = ability_name().to_upper()
 		if stamina < float(flight_specs.beat_cost):
 			flight_state = "LAND TO REST"
 		flight_readout.text = "%s  %.1f m/s   ·   Energy %d%%   ·   Food %d%%   ·   Water %d%%   ·   Alt %.1f m" % [flight_state, motion.length(), roundi(stamina * 100.0), roundi(hunger * 100.0), roundi(hydration * 100.0), player.position.y]
@@ -1350,18 +1497,22 @@ func update_hud(delta: float) -> void:
 		if life == Life.KINGFISHER and (diving_underwater or is_instance_valid(fish_target)):
 			hint.text = "A/D Steer   X Dive   SPACE Surface   E Strike fish   Q Focus   V View"
 		hint.modulate = Color.WHITE
-	marker.visible = (life != Life.NESTLING and not has_fish) or (life == Life.NESTLING and forage_phase == Forage.LOST) or (species == "kingfisher" and is_instance_valid(fish_target)) or is_instance_valid(courtship) or (has_fish and not bloom_track.is_empty()) or family.chicks_ready
+	marker.visible = not activities.gates.is_empty() or (life != Life.NESTLING and not has_fish) or (life == Life.NESTLING and forage_phase == Forage.LOST) or (species == "kingfisher" and is_instance_valid(fish_target)) or is_instance_valid(courtship) or (has_fish and not bloom_track.is_empty()) or family.chicks_ready
 	if not marker.visible:
 		return
 	var point: Vector3 = courtship.position + Vector3.UP * 0.35 if is_instance_valid(courtship) else objective()
+	if not activities.gates.is_empty():
+		point = objective()
 	var screen := get_viewport().get_visible_rect().size
 	var projected := camera.unproject_position(point)
 	if camera.is_position_behind(point):
 		projected = Vector2(screen.x - projected.x, screen.y * 0.84)
 	var in_reach := species == "kingfisher" and is_instance_valid(fish_target) and player.position.distance_to(point) < 2.55 and player.position.y <= 1.25
-	var is_bloom := life == Life.FLOWER or (has_fish and not bloom_track.is_empty() and not is_instance_valid(fish_target) and not is_instance_valid(courtship))
+	var is_bloom := not pinned_bloom.is_empty() or life == Life.FLOWER or (has_fish and not bloom_track.is_empty() and not is_instance_valid(fish_target) and not is_instance_valid(courtship))
 	var distance := roundi(player.position.distance_to(point))
 	marker.text = "E  STRIKE" if in_reach else ("INSPECT BLOOM" if is_bloom and distance < 4 else ("◆  BLOOM  %d m" % distance if is_bloom else "◆  %d m" % distance))
+	if not activities.gates.is_empty():
+		marker.text = "GATE %d / 7   ·   %d m" % [8 - activities.gates.size(), distance]
 	marker.modulate = Color("c1ffe5") if in_reach else (Color("ffafd9") if is_bloom else Color.WHITE)
 	marker.position = Vector2(clampf(projected.x - marker.size.x / 2.0, 35.0, screen.x - marker.size.x - 35.0), clampf(projected.y - 35, 135.0, screen.y - 100.0))
 

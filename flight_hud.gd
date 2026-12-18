@@ -20,7 +20,9 @@ const GUIDE_RECT := Rect2(491, 470, 298, 41)
 const DIALOG_CLOSE := Rect2(869, 147, 46, 40)
 const CONFIRM_RECT := Rect2(648, 502, 244, 49)
 const CANCEL_RECT := Rect2(388, 502, 244, 49)
-const WORLD_MAP_RECT := Rect2(401, 204, 478, 337)
+const WORLD_MAP_RECT := Rect2(252, 106, 776, 482)
+const MAP_CLOSE := Rect2(995, 50, 46, 40)
+const SPECIES_COLUMNS := 6
 const WORLD_EXTENT := 1920.0
 const BLOOM_INK := Color("ffa9e8")
 const SPECIES_HINTS := {
@@ -28,6 +30,20 @@ const SPECIES_HINTS := {
 	"kingfisher": "Dive underwater and find fish",
 	"thrush": "Glide low and turn quickly",
 	"woodpecker": "Grip nearby branches",
+	"jay": "Quick banks between trees",
+	"finch": "Light, rapid wingbeats",
+	"swallow": "Fast flight on narrow wings",
+	"raven": "Long glides on broad wings",
+	"goshawk": "Chase birds through woodland",
+	"owl": "Hunt in the dark",
+	"falcon": "Dive into a fast pursuit",
+	"eagle": "Soar above prey and strike",
+	"swift": "Tight turns at high speed",
+	"dove": "Gentle flight and steady climbs",
+	"magpie": "A long tail for sharp turns",
+	"oriole": "Short bursts between trees",
+	"kestrel": "Watch for prey from above",
+	"harrier": "Hunt low over open ground",
 }
 
 enum ControlMode { AUTO, SHOW, HIDE }
@@ -131,6 +147,9 @@ func pointer(id: int, at: Vector2, pressed: bool) -> void:
 		if (shows_touch_controls() and at.distance_to(Vector2(1238, 43)) < 31.0) or RESUME_RECT.has_point(at):
 			pause_game()
 		return
+	if game.life != 0 and Rect2(20, 263, 200, 46).has_point(at):
+		game.activities.toggle_course()
+		return
 	if at.distance_to(MAP) <= 87.0:
 		open_dialog("map")
 		return
@@ -186,6 +205,9 @@ func back() -> void:
 		close_dialog()
 
 func handle_key(key: Key) -> bool:
+	if key == KEY_T and dialog.is_empty() and not get_tree().paused:
+		game.activities.toggle_course()
+		return true
 	if key == KEY_ESCAPE:
 		back()
 		return true
@@ -205,7 +227,12 @@ func handle_key(key: Key) -> bool:
 		match key:
 			KEY_LEFT: selected_species = posmod(selected_species - 1, game.unlocked_species.size())
 			KEY_RIGHT: selected_species = posmod(selected_species + 1, game.unlocked_species.size())
-			KEY_UP, KEY_DOWN: selected_species = posmod(selected_species + 2, game.unlocked_species.size())
+			KEY_UP, KEY_DOWN:
+				var count: int = game.unlocked_species.size()
+				var column := selected_species % SPECIES_COLUMNS
+				var rows := ceili(float(count - column) / SPECIES_COLUMNS)
+				var row := floori(float(selected_species) / SPECIES_COLUMNS)
+				selected_species = column + SPECIES_COLUMNS * posmod(row + (1 if key == KEY_DOWN else -1), rows)
 			KEY_TAB: selected_sex = "Male" if selected_sex == "Female" else "Female"
 			KEY_ENTER, KEY_KP_ENTER: confirm_generation()
 		return true
@@ -243,7 +270,21 @@ func open_bloom(kind: String) -> void:
 	open_dialog("bloom")
 
 func press_dialog(at: Vector2) -> void:
-	if DIALOG_CLOSE.has_point(at) or (dialog in ["generation", "bloom"] and CANCEL_RECT.has_point(at)):
+	if dialog == "map":
+		if MAP_CLOSE.has_point(at):
+			close_dialog()
+			return
+		for marker: Dictionary in game.bloom_markers():
+			if marker.unlocked or marker.kind == "kingfisher":
+				continue
+			var point := map_projection(marker.position)
+			var label_at := bloom_label_position(marker.kind, point)
+			if at.distance_to(point) < 17.0 or Rect2(label_at - Vector2(44, 17), Vector2(88, 24)).has_point(at):
+				game.pinned_bloom = "" if game.pinned_bloom == marker.kind else marker.kind
+				return
+		return
+	var close := MAP_CLOSE if dialog == "generation" else DIALOG_CLOSE
+	if close.has_point(at) or (dialog in ["generation", "bloom"] and CANCEL_RECT.has_point(at)):
 		close_dialog()
 		return
 	if dialog == "generation":
@@ -272,10 +313,14 @@ func confirm_bloom() -> void:
 	game.accept_bloom(choice)
 
 func species_option(index: int) -> Rect2:
-	return Rect2(388 + (index % 2) * 260, 244 + floori(index / 2.0) * 74, 244, 62)
+	var row := floori(float(index) / SPECIES_COLUMNS)
+	var column := index % SPECIES_COLUMNS
+	var row_count := mini(SPECIES_COLUMNS, game.unlocked_species.size() - row * SPECIES_COLUMNS)
+	var origin := 640.0 - row_count * 65 + 4.0
+	return Rect2(origin + column * 130, 230 + row * 64, 122, 55)
 
 func sex_option(index: int) -> Rect2:
-	return Rect2(492 + index * 156, 420, 140, 39)
+	return Rect2(492 + index * 156, 434, 140, 44)
 
 func setting_option(index: int) -> Rect2:
 	return Rect2(491 + index * 102, 350, 94, 38)
@@ -288,6 +333,20 @@ func _draw() -> void:
 	draw_compass()
 	draw_map()
 	draw_danger_alert()
+	if game.life != 0 and game.respawn_timer <= 0:
+		var trial: Node3D = game.activities
+		panel(Rect2(20, 263, 200, 46), 14)
+		var label := "Time trial   ·   T" if not shows_touch_controls() else "Start time trial"
+		if not trial.gates.is_empty():
+			label = "Stop   ·   %.1fs left" % (60.0 - trial.clock)
+		words(label, Vector2(120, 292), 16, IVORY, true)
+		var note := "Sightings  %d" % trial.sightings.size()
+		if trial.focus > 0.0:
+			note = "Spotting  %d%%" % roundi(trial.focus / 1.1 * 100)
+		panel(Rect2(20, 313, 200, 32), 12)
+		words(note + "   ·   Wind %d" % roundi(game.weather.wind.length()), Vector2(120, 334), 13, PALE, true)
+	if game.is_raptor() and game.respawn_timer <= 0.0:
+		draw_hunt_target()
 	if shows_touch_controls():
 		draw_joystick()
 		for key in BUTTONS:
@@ -314,14 +373,18 @@ func _draw() -> void:
 	elif game.respawn_timer > 0.0:
 		draw_rect(Rect2(0, 0, 1280, 720), Color(0.17, 0.07, 0.055, 0.62))
 		panel(Rect2(450, 294, 380, 118), 20, Color("422d26f5"), Color("ca9277"))
-		words("Taken by a %s" % game.last_threat, Vector2(640, 341), 30, IVORY, true)
+		var cause := "You starved" if game.hunger <= 0.0 else "Taken by a %s" % game.last_threat
+		words(cause, Vector2(640, 341), 30, IVORY, true)
 		words("Returning to your nest…", Vector2(640, 381), 19, GOLD, true)
 
 func draw_dialog() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Color("101b14cf"))
-	panel(Rect2(360, 131, 560, 451), 20, Color("203d2bf7"))
-	panel(DIALOG_CLOSE, 9)
-	words("×", DIALOG_CLOSE.get_center() + Vector2(0, 8), 26, IVORY, true)
+	var wide := dialog in ["generation", "map"]
+	var box := Rect2(229, 35, 822, 650) if wide else Rect2(360, 131, 560, 451)
+	var close := MAP_CLOSE if wide else DIALOG_CLOSE
+	panel(box, 20, Color("203d2bf7"))
+	panel(close, 9)
+	words("×", close.get_center() + Vector2(0, 8), 26, IVORY, true)
 	match dialog:
 		"generation": draw_generation_dialog()
 		"bloom": draw_bloom_dialog()
@@ -329,19 +392,19 @@ func draw_dialog() -> void:
 		"map": draw_world_map()
 
 func draw_generation_dialog() -> void:
-	words("Choose your hatchling" if tutorial_hatch else "Next generation", Vector2(640, 183), 29, IVORY, true)
-	words("Choose any species you have unlocked.", Vector2(640, 214), 17, PALE, true)
+	words("Choose your hatchling" if tutorial_hatch else "Next generation", Vector2(640, 124), 32, IVORY, true)
+	words(SPECIES_HINTS.get(game.unlocked_species[selected_species], ""), Vector2(640, 175), 21, GOLD, true)
 	for i in range(game.unlocked_species.size()):
 		var kind: String = game.unlocked_species[i]
 		var rect := species_option(i)
 		var active := i == selected_species
-		option_button(rect, kind.capitalize(), active, -6)
-		words(SPECIES_HINTS.get(kind, ""), rect.get_center() + Vector2(0, 17), 13, PALE, true)
+		option_button(rect, kind.capitalize(), active)
 	for i in range(2):
 		var label: String = ["Female", "Male"][i]
 		option_button(sex_option(i), label, selected_sex == label)
 	option_button(CANCEL_RECT, "Stay in this life", false)
 	option_button(CONFIRM_RECT, "Hatch", true)
+	words("Tap a species or use the arrow keys. Press Tab to change sex.", Vector2(640, 623), 16, PALE, true)
 
 func draw_bloom_dialog() -> void:
 	words("%s bloom" % offered_bloom.capitalize(), Vector2(640, 201), 30, IVORY, true)
@@ -370,7 +433,7 @@ func map_projection(at: Vector3) -> Vector2:
 	return WORLD_MAP_RECT.get_center() + Vector2(at.x / WORLD_EXTENT * WORLD_MAP_RECT.size.x, at.z / WORLD_EXTENT * WORLD_MAP_RECT.size.y)
 
 func draw_world_map() -> void:
-	words("Wildwood map", Vector2(640, 179), 28, IVORY, true)
+	words("Evolution flowers", Vector2(640, 81), 27, IVORY, true)
 	draw_rect(WORLD_MAP_RECT, Color("426943"))
 	for i in range(1, 8):
 		var x := WORLD_MAP_RECT.position.x + WORLD_MAP_RECT.size.x * i / 8.0
@@ -388,16 +451,49 @@ func draw_world_map() -> void:
 		var point := map_projection(marker.position)
 		draw_bloom_marker(point, marker.unlocked, 8.0)
 		var label: String = marker.kind.capitalize()
-		var from_center := point.x - WORLD_MAP_RECT.get_center().x
-		var centered := absf(from_center) < 17.0
-		var label_offset := Vector2(clampf(from_center * 0.31, -18.0, 18.0), -39.0 if centered else -13.0)
-		if centered:
-			line(point - Vector2(0, 10.0), point + label_offset + Vector2(0, 4.0), PALE, 1.0)
-		words(label, point + label_offset, 14, PALE if marker.unlocked else IVORY, true)
+		var label_at := bloom_label_position(marker.kind, point)
+		var tracking: bool = game.pinned_bloom == marker.kind
+		if tracking:
+			draw_circle(point, 13, GOLD, false, 2.0, true)
+		words(label, label_at, 16, GOLD if tracking else (PALE if marker.unlocked else IVORY), true)
 	var player := map_projection(game.player.position)
+	if has_mate():
+		var mate := map_projection(game.mate.position)
+		draw_mate_marker(mate, player, 22.0)
+		var distance: float = game.player.position.distance_to(game.mate.position)
+		draw_heart(Vector2(275, 72))
+		words("Mate  %d m" % roundi(distance), Vector2(294, 78), 17, IVORY)
 	draw_circle(player, 5.5, IVORY, true, -1.0, true)
 	draw_circle(player, 8.0, Color("342d1f"), false, 2.0, true)
-	words("Pink: evolution flowers   ·   Ring: unlocked flower   ·   White dot: you", Vector2(640, 563), 15, PALE, true)
+	words("North ↑    ·    Pink diamonds show flowers    ·    Rings show unlocks    ·    White dot marks you", Vector2(640, 615), 15, PALE, true)
+	var instruction := "Tap a flower to track it in flight. The kingfisher follows the story."
+	if not game.pinned_bloom.is_empty():
+		instruction = "Tracking %s in place of your mission. Tap it again to stop tracking." % game.pinned_bloom.capitalize()
+	words(instruction, Vector2(640, 653), 17, GOLD, true)
+
+func bloom_label_position(kind: String, point: Vector2) -> Vector2:
+	match kind:
+		"goshawk": return point + Vector2(58, 6)
+		"kingfisher": return point + Vector2(-22, -18)
+		"jay", "finch": return point + Vector2(0, 28)
+		_: return point + Vector2(0, -16)
+
+func draw_hunt_target() -> void:
+	var prey: Node3D = game.hunt_target
+	if not is_instance_valid(prey) or not prey.is_visible_in_tree() or game.camera.is_position_behind(prey.global_position):
+		return
+	var point: Vector2 = game.camera.unproject_position(prey.global_position) / art_scale
+	if not Rect2(26, 70, 1228, 538).has_point(point):
+		return
+	var ready: bool = game.can_strike()
+	var color := Color("ffd367") if ready else Color("e6ffee")
+	var radius := 19.0 if ready else 14.0
+	for i in range(4):
+		var angle := i * PI * 0.5
+		draw_arc(point, radius, angle - 0.45, angle + 0.45, 8, Color("182b26"), 5.0, true)
+		draw_arc(point, radius, angle - 0.45, angle + 0.45, 8, color, 2.3, true)
+	var distance: float = game.player.position.distance_to(prey.global_position)
+	words("STRIKE" if ready else "%d m" % ceili(distance), point - Vector2(0, radius + 5), 15, color, true)
 
 func draw_bloom_marker(at: Vector2, unlocked: bool, size: float) -> void:
 	if unlocked:
@@ -533,6 +629,30 @@ func draw_map() -> void:
 	draw_colored_polygon(PackedVector2Array([MAP + direction * 14, MAP - direction * 10 + tangent * 10, MAP - direction * 5, MAP - direction * 10 - tangent * 10]), IVORY)
 	draw_arc(MAP, 87, 0, TAU, 72, Color("e6edc8"), 2.0, true)
 
+	if has_mate():
+		var offset: Vector3 = game.mate.position - player
+		var point := MAP + (Vector2(offset.x, offset.z) * map_scale).limit_length(73.0)
+		draw_mate_marker(point, MAP, 25.0)
+
+func has_mate() -> bool:
+	return is_instance_valid(game.mate) and not game.mate.is_queued_for_deletion() and game.mate.is_visible_in_tree()
+
+func draw_mate_marker(at: Vector2, origin: Vector2, minimum: float) -> void:
+	var offset := at - origin
+	if offset.length() < minimum:
+		var direction := offset.normalized() if not offset.is_zero_approx() else Vector2.RIGHT
+		var display := origin + direction * minimum
+		line(at, display, Color("ff918f"), 1.5)
+		at = display
+	draw_heart(at)
+
+func draw_heart(at: Vector2) -> void:
+	var tint := Color("ff918f")
+	draw_circle(at, 10.0, Color("492739"), true, -1, true)
+	for side in [-1, 1]:
+		draw_circle(at + Vector2(side * 3.2, -2.1), 3.8, tint, true, -1, true)
+	draw_colored_polygon(PackedVector2Array([at + Vector2(-6.5, 0), at + Vector2(6.5, 0), at + Vector2(0, 6.7)]), tint)
+
 func draw_joystick() -> void:
 	disc(JOY, 115, false, not joystick.is_zero_approx())
 	draw_circle(JOY, 58.0, Color("5882557a"), true, -1, true)
@@ -605,6 +725,12 @@ func draw_prompt() -> void:
 		line_text = "Tap to call Mother" if touch else "E Call · Tab Watch Mother"
 	elif game.life == 1 and game.player.position.y > 3.3:
 		line_text = "Hold FLAP to rise · Release to glide" if touch else "Hold SPACE to rise · Release to glide"
+	elif game.is_raptor():
+		if game.can_strike():
+			line_text = "Tap here to strike" if touch else "E Strike prey"
+		else:
+			var ability: String = game.ability_name()
+			line_text = "Close in on prey · Star for %s" % ability if touch else "Close in on prey · E Strike · Q %s" % ability
 	elif game.life == 5:
 		line_text = "Dive · Tap here to strike" if touch else "Dive · E Strike fish · Q Focus"
 	elif game.life > 1:

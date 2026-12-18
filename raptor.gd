@@ -1,0 +1,70 @@
+extends RefCounted
+
+const KINDS := ["goshawk", "owl", "falcon", "eagle", "kestrel", "harrier"]
+const RANGE := {"goshawk": 6.2, "owl": 5.5, "falcon": 7.5, "eagle": 6.8, "kestrel": 5.7, "harrier": 6.6}
+var game: Node3D
+var quarry: Node3D
+var remaining := 0.0
+
+func clear() -> void:
+	quarry = null
+	remaining = 0.0
+	game.hunt_target = null
+
+func eligible(bird: Node3D) -> bool:
+	if not is_instance_valid(bird) or bird.is_queued_for_deletion() or not bird.is_visible_in_tree():
+		return false
+	if bird == game.mate or bird == game.courtship or bird == game.player:
+		return false
+	var kind: String = bird.get_meta("species", bird.get_meta("kind", ""))
+	return kind not in KINDS and kind != "hawk" and bird in game.wildlife.huntable_birds
+
+func track(delta: float) -> void:
+	if remaining > 0.0:
+		pursue(delta)
+		return
+	game.hunt_target = null
+	if not game.carried_food.is_empty() or game.roosting:
+		return
+	var best := INF
+	for bird: Node3D in game.wildlife.huntable_birds:
+		if not eligible(bird):
+			continue
+		var offset: Vector3 = bird.position - game.player.position
+		var distance := offset.length()
+		var alignment: float = Vector3(offset.x, 0, offset.z).normalized().dot(game.facing)
+		if distance > 38.0 or (distance > 2.0 and alignment < 0.32 and offset.y > -distance * 0.85):
+			continue
+		var score := distance * (1.4 - alignment * 0.4)
+		if score < best:
+			game.hunt_target = bird
+			best = score
+
+func ready() -> bool:
+	return remaining <= 0 and game.attack_cooldown <= 0 and game.carried_food.is_empty() and eligible(game.hunt_target) and game.hunt_target.position.distance_to(game.player.position) <= game.hunt_range()
+
+func strike() -> void:
+	if not ready():
+		return
+	quarry = game.hunt_target
+	remaining = 0.39
+	game.attack_cooldown = 0.88
+	game.stamina = maxf(0.0, game.stamina - 0.055)
+
+func pursue(delta: float) -> void:
+	if not eligible(quarry) or not game.carried_food.is_empty():
+		clear()
+		return
+	var at: Vector3 = game.player.position
+	var speed := 39.0 if game.species == "falcon" else 31.0
+	var toward := at.move_toward(quarry.position, speed * minf(delta, remaining))
+	toward.y = maxf(toward.y, game.world.ground_at(toward))
+	game.player.position = game.slide_off_trunks(at, toward)
+	remaining -= delta
+	if game.player.position.distance_to(quarry.position) < 1.42 and game.wildlife.catch_prey(quarry):
+		clear()
+		game.motion *= 0.45
+		game.carry_food("meat")
+	elif remaining <= 0:
+		clear()
+		game.show_message("Prey escaped. Approach from above and strike closer.")

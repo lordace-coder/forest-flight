@@ -4,6 +4,12 @@ You hatch as a baby sparrow in a forest nest. Watch your mother leave the nest, 
 
 Open the Windows executable from the extracted game folder. On Android, sideload the APK from a GitHub Actions preview artifact or a signed GitHub release when available. To edit the game, import `project.godot` in Godot 4 and run the project with F5. The birds and world are built from 3D geometry in Godot.
 
+## Field activities
+
+After fledging, press **T** or tap **Time trial** to race through seven turquoise hoops in 60 seconds. Start a run from a different location to change the terrain. Tap the timer or press T to cancel. Your best time lasts for the session.
+
+For wildlife spotting, keep an unfamiliar animal near the center of the camera within 38 metres for just over a second. Each new sighting restores some energy. Watch the wind reading on the left. Gusts drift your bird in flight and showers can reduce visibility.
+
 ## Controls
 
 | Control | Action |
@@ -45,11 +51,13 @@ Walk up to a worm or seed and press E to grab it. The kingfisher grabs fish with
 
 ## Nesting and generations
 
-Choose the bird’s sex before hatching. An adult can use F to call for a mate of the same species. Land nearby and press E to court. Share food with J to bond, then choose a nest or perch branch and press E. A female player can lay eggs and stay at the nest to brood while her mate goes for food. A female mate gathers twigs, lays eggs, and broods after the player chooses a nest site.
+Choose the bird’s sex before hatching. An adult can use F to call for a mate of the same species. Land nearby and press E to court. As a male, share food with J to bond. As a female, wait for your mate to bring the first meal. Call again with F within 60 metres to request food after the 20-second cooldown. Keep your beak empty for delivery. A heart tracks your mate on both maps. If a predator takes your mate, you can court again and keep raising the brood. Choose a nest or perch branch and press E. A female player can lay eggs and stay at the nest to brood while her mate goes for food. A female mate gathers twigs, lays eggs, and broods after the player chooses a nest site.
 
 Bring food to the nest and feed the chicks with J. Hungry chicks beg when a parent comes near. After two meals they take short practice flights. After three meals they forage and leave on their own once they have had time to practice in daylight. Return to their nest to choose a new generation, even after they leave. Mates keep to their own perch before nesting and forage nearby when their chicks need food. Select any unlocked species, including one you played before, and choose the hatchling’s sex. Each new generation needs two meals to grow before it can start a family.
 
-Open the map with M or tap the minimap to see all three evolution flowers. Pink diamonds show flowers you can unlock, and rings show flowers you have already unlocked. Inspect a flower with E and accept its offer to unlock its species for future generations.
+Open the map with M or tap the minimap to see 17 evolution flowers. Tap a species label to pin its location or tap again to resume the mission. The kingfisher follows the introductory river quest. Other flowers can be collected as soon as you fledge. Pink diamonds show flowers you can unlock, and rings show flowers you have already unlocked. Inspect a flower with E and accept its offer to unlock its species for future generations.
+
+The goshawk, owl, falcon, eagle, kestrel and harrier can hunt birds and hares. Approach the marked prey, press E or tap the strike prompt when in range, then swallow with G or feed your family with J. Q adds reach and activates your hunting ability. Owls can approach silently, kestrels hover, falcons dive, eagles climb, and goshawks and harriers accelerate into a turn.
 
 ## Water and exploration
 
@@ -61,4 +69,4 @@ The starter route stays in the same place. Beyond it, seeded terrain and trees f
 
 Birch Glens, Pine Ridges, Oldwood Groves, and Willow Banks have different trees and wildlife. Look for scattered birds adding sticks to nests, foraging for seeds and insects, diving for fish, and feeding their broods. Birds respond to calls nearby. You can also pick up food in the wild or hunt fish beyond the starter river.
 
-Goshawks lead flying prey during the day. Owls hunt at night while other birds roost. Foxes and martens stalk low birds and hares along dry ground. Hares scatter when you approach. Birds take cover and hunters search briefly when they lose sight of prey. Watch for the proximity alert and use cover or put distance between you and the predator. Predators hunt wild birds as well as the player. A hit takes health and energy. Rest on a safe perch with enough food and water to recover health. A fatal hit drops carried food and returns you to your current species’ nest with your story progress and unlocks intact.
+Goshawks lead flying prey during the day. Owls hunt at night while other birds roost. Foxes and martens stalk low birds and hares along dry ground. Hares scatter when you approach. Vipers ambush birds on the ground. Look for seed, berry and worm patches throughout the valley and fish in ponds and along the river. Birds take cover and hunters search briefly when they lose sight of prey. Watch for the proximity alert and use cover or put distance between you and the predator. Predators hunt wild birds as well as the player. A hit takes health and energy. Rest on a safe perch with enough food and water to recover health. A fatal hit drops carried food and returns you to your current species’ nest with your story progress and unlocks intact.
