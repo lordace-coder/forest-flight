@@ -109,6 +109,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Register Terrain3D and import Sky3D textures on clean runners.
+          "$GODOT_BIN" --headless --path . --import
           "$GODOT_BIN" --headless --path . --script res://tools/touch_smoke.gd --quit-after 600 | tee "$RUNNER_TEMP/touch-test.log"
           grep -Fx 'PASS: desktop Auto, touch joystick, multitouch, pause, and persisted controls.' "$RUNNER_TEMP/touch-test.log"
 

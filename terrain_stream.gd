@@ -2,7 +2,7 @@ extends Node3D
 
 const Habitats = preload("res://habitats.gd")
 const TILE := 112.0
-const GRID := 14
+const Valley = preload("res://valley.tscn")
 const RADIUS := 2
 const DISTANT_RADIUS := 4
 const SEED := 148921
@@ -12,16 +12,18 @@ var world: Node3D
 var active := {}
 var wanted: Array[Vector2i] = []
 var center := Vector2i(9999, 9999)
-var material: ShaderMaterial
+var valley: Terrain3D
 var pine: CylinderMesh
 var bark: CylinderMesh
 var broadleaf: SphereMesh
 
 func start(woodland: Node3D, at: Vector3) -> void:
 	world = woodland
-	material = ShaderMaterial.new()
-	material.shader = preload("res://ground.gdshader")
-	material.set_shader_parameter("ponds", PackedVector3Array(world.PONDS))
+	# Terrain3D owns both rendered heights and the heights used for gameplay.
+	# Its physics collider is off because flight, swimming and foraging sample the data directly.
+	valley = Valley.instantiate()
+	add_child(valley)
+	valley.material.set_shader_param("ponds", PackedVector3Array(world.PONDS))
 	pine = CylinderMesh.new()
 	pine.top_radius = 0.02
 	pine.bottom_radius = 1.0
@@ -38,7 +40,9 @@ func start(woodland: Node3D, at: Vector3) -> void:
 	broadleaf.radial_segments = 8
 	broadleaf.rings = 4
 	refresh(at)
-	for i in range(12):
+
+func warm_up() -> void:
+	for i in range(mini(12, wanted.size())):
 		build_tile(wanted.pop_front())
 
 func refresh(at: Vector3) -> void:
@@ -68,12 +72,9 @@ func update(at: Vector3) -> void:
 		build_tile(wanted.pop_front())
 
 func height_at(x: float, z: float) -> float:
-	var distance := Vector2(x, z + 52.0).length()
-	var outside := smoothstep(137.0, 275.0, distance)
-	var water_keepout: float = smoothstep(7.0, 38.0, world.shore_gap(Vector3(x, 0, z)))
-	var hills := 4.5 + 4.3 * sin(x * 0.017 + z * 0.008) * cos(z * 0.021) + 6.3 * pow(maxf(0.0, cos(x * 0.009 - z * 0.009)), 3.0)
-	var ridge := pow(maxf(0.0, sin(x * 0.006) * cos(z * 0.005)), 2.0) * 23.0
-	return -0.15 + (hills + ridge) * outside * water_keepout
+	# Decorations at the distant tile fringe can extend past the last region.
+	const EDGE := 1530.0
+	return valley.data.get_height(Vector3(clampf(x, -EDGE, EDGE), 0, clampf(z, -EDGE, EDGE)))
 
 func habitat_at(at: Vector3) -> Habitats.Kind:
 	if absf(at.x) < 138.0 and at.z > -212.0 and at.z < 48.0:
@@ -95,31 +96,6 @@ func build_tile(key: Vector2i) -> void:
 	add_child(tile)
 	active[key] = tile
 	var corner := Vector2(key) * TILE
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var grid := GRID if detailed else 7
-	var points := PackedVector3Array()
-	var normals := PackedVector3Array()
-	for row in range(grid + 1):
-		for col in range(grid + 1):
-			var at := corner + Vector2(col, row) * (TILE / grid)
-			var height := height_at(at.x, at.y)
-			if detailed and (row in [0, grid] or col in [0, grid]) and (row + col) % 2 == 1:
-				# Match the coarser neighbor's edge to avoid cracks between detail levels.
-				var edge := (Vector2.RIGHT if row in [0, grid] else Vector2.DOWN) * (TILE / grid)
-				height = (height_at(at.x - edge.x, at.y - edge.y) + height_at(at.x + edge.x, at.y + edge.y)) * 0.5
-			points.append(Vector3(at.x, height, at.y))
-			normals.append(Vector3(height_at(at.x - 0.8, at.y) - height_at(at.x + 0.8, at.y), 1.6, height_at(at.x, at.y - 0.8) - height_at(at.x, at.y + 0.8)).normalized())
-	for row in range(grid):
-		for col in range(grid):
-			var index := row * (grid + 1) + col
-			for offset in [0, 1, grid + 1, 1, grid + 2, grid + 1]:
-				surface.set_normal(normals[index + offset])
-				surface.add_vertex(points[index + offset])
-	var ground := MeshInstance3D.new()
-	ground.mesh = surface.commit()
-	ground.material_override = material
-	tile.add_child(ground)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(hash(Vector3i(key.x, key.y, SEED)))
 	var trunks: Array[Transform3D] = []
@@ -141,6 +117,8 @@ func build_tile(key: Vector2i) -> void:
 		var h := rng.randf_range(6.5, 17.2)
 		var spread := rng.randf_range(1.55, 3.3)
 		var angle := rng.randf() * TAU
+		if world.near_bloom(base, 3.8):
+			continue
 		var conifer := tree_kind == Habitats.Kind.PINE or tree_kind == Habitats.Kind.STARTER
 		if tree_kind == Habitats.Kind.WILLOW:
 			h *= 0.80
@@ -173,6 +151,8 @@ func build_tile(key: Vector2i) -> void:
 	var forest_tint := Habitats.tree_tint(habitat).lerp(Color("78944f"), 0.14 + 0.14 * cos(corner.x * 0.011 - corner.y * 0.006))
 	world.batch(pine, crowns, forest_tint, 0.17, tile)
 	world.batch(broadleaf, leaves, forest_tint.lightened(0.06), 0.11, tile)
+	if detailed:
+		world.scatter_understory(tile, key)
 
 func nearby(at: Vector3, field: String) -> PackedVector3Array:
 	var points := PackedVector3Array()

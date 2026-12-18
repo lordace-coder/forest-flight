@@ -1,12 +1,13 @@
 extends Node3D
 
 const Model = preload("res://bird.gd")
+var water_surfaces: Array[ShaderMaterial] = []
 const RiverShader = preload("res://river.gdshader")
-const CanopyShader = preload("res://canopy.gdshader")
+const Vegetation = preload("res://vegetation.gd")
 const Terrain = preload("res://terrain_stream.gd")
 const HOME := Vector3(0, 2.3, 11)
 const COVER := Vector3(-4, 2.3, -73)
-const BLOOM := Vector3(23, 1.8, -105)
+const BLOOM := Vector3(29.5, 1.4, -105)
 const NEW_NEST := Vector3(37, 2.1, -119)
 const RINGS := [Vector3(0, 4, -6), Vector3(6, 6.1, -21), Vector3(-3, 6.5, -38)]
 const PONDS := [Vector3(-30, -31, 10.0), Vector3(73, -131, 17.5), Vector3(-229, 34, 22.0), Vector3(254, -293, 26.0)]
@@ -16,15 +17,16 @@ var flower: Node3D
 var evolution_blooms := {}
 var nests: Array[Node3D] = []
 var waymarks: Array[Node3D] = []
+var foliage := Vegetation.new()
 var trunks: Array[Vector3] = []
 var perches: Array[Vector3] = []
 var terrain: Node3D
 var night := false
 var sun: DirectionalLight3D
-var sun_disc: MeshInstance3D
+var atmosphere: Sky3D
 var sun_direction := Vector3(0.0, 0.8, -0.6)
 var sky_environment: Environment
-var sky_material: ProceduralSkyMaterial
+var sky_day := 0
 var sky_clock := 0.0
 
 func build() -> void:
@@ -33,14 +35,6 @@ func build() -> void:
 	terrain = Terrain.new()
 	add_child(terrain)
 	terrain.start(self, HOME)
-	make_river()
-	for pond in PONDS:
-		make_pond(pond)
-	make_trees()
-	make_branching_trees()
-	make_meadow()
-	make_nest(HOME)
-	make_nest(NEW_NEST)
 	make_flower()
 	add_species_bloom("thrush", Vector3(-228, 0, -103), Color("ffbd64"))
 	add_species_bloom("woodpecker", Vector3(224, 0, -180), Color("ef846b"))
@@ -58,6 +52,15 @@ func build() -> void:
 	add_species_bloom("oriole", Vector3(716, 0, 685), Color("ffbd27"))
 	add_species_bloom("kestrel", Vector3(-137, 0, 597), Color("f0ae89"))
 	add_species_bloom("harrier", Vector3(738, 0, -709), Color("d2e8ff"))
+	terrain.warm_up()
+	make_river()
+	for pond in PONDS:
+		make_pond(pond)
+	make_trees()
+	make_branching_trees()
+	make_meadow()
+	make_nest(HOME)
+	make_nest(NEW_NEST)
 	for center in RINGS:
 		var ring := TorusMesh.new()
 		ring.inner_radius = 2.02
@@ -71,80 +74,66 @@ func build() -> void:
 		glow.emission = Color("ffba51")
 		glow.emission_energy_multiplier = 0.55
 		waymarks.append(marker)
-	for i in range(9):
-		var p := Vector3(-7.6 + i * 0.9, 0.3, -73.5 + sin(i) * 2.5)
-		Model.ellipsoid(self, p, Vector3(2.3, 0.95, 2.2), Color("95ad59") if i % 2 else Color("557b3c"))
 
 func make_sky() -> void:
-	var world := WorldEnvironment.new()
-	world.environment = Environment.new()
-	var env := world.environment
-	env.background_mode = Environment.BG_SKY
-	env.sky = Sky.new()
-	sky_environment = env
-	sky_material = ProceduralSkyMaterial.new()
-	sky_material.sun_angle_max = 0.0
-	sky_material.sky_top_color = Color("4f91bd")
-	sky_material.sky_horizon_color = Color("e4efd6")
-	sky_material.ground_horizon_color = Color("c7dfb4")
-	sky_material.ground_bottom_color = Color("56774c")
-	env.sky.sky_material = sky_material
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("e5f2ff")
-	env.ambient_light_energy = 0.48
-	env.fog_enabled = true
-	env.fog_light_color = Color("b4d6bf")
-	env.fog_density = 0.0048
-	add_child(world)
-	sun = DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-47, -36, 0)
-	sun.light_color = Color("fff0d3")
-	sun.light_energy = 0.92
-	sun.shadow_enabled = true
+	atmosphere = Sky3D.new()
+	atmosphere.name = "ValleySky"
+	add_child(atmosphere)
+	# One clock drives the sun, roosts, predators and weather, including after pause.
+	atmosphere.game_time_enabled = false
+	atmosphere.tod.latitude = deg_to_rad(32.0)
+	atmosphere.tod.longitude = 0.0
+	atmosphere.tod.utc = 0.0
+	atmosphere.tod.year = 2025
+	atmosphere.tod.month = 3
+	atmosphere.tod.day = 14
+	atmosphere.fog_enabled = false
+	atmosphere.sky_contribution = 0.75
+	atmosphere.night_sky_contribution = 0.32
+	atmosphere.moon_energy = 0.29
+	atmosphere.sky.sun_disk_size = 0.021
+	atmosphere.sky.moon_size = 0.043
+	atmosphere.sky.sun_light_color = Color("fff3da")
+	atmosphere.sky.atm_night_tint = Color("344e72")
+	atmosphere.sky.ground_color = Color("6c8482")
+	atmosphere.sky.cirrus_size = 0.84
+	atmosphere.sky.cirrus_intensity = 1.25
+	atmosphere.sky.cumulus_size = 0.64
+	atmosphere.sky.cumulus_coverage = 0.52
+	atmosphere.sky.cumulus_visible = not OS.has_feature("mobile")
+	sun = atmosphere.sun
 	sun.directional_shadow_max_distance = 110
-	add_child(sun)
-	var sphere := SphereMesh.new()
-	sphere.radius = 6.0
-	sphere.height = 12.0
-	sun_disc = MeshInstance3D.new()
-	sun_disc.mesh = sphere
-	sun_disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var surface := StandardMaterial3D.new()
-	surface.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	surface.disable_fog = true
-	surface.albedo_color = Color("ffe5a0")
-	sun_disc.material_override = surface
-	add_child(sun_disc)
-	for i in range(28):
-		var spot := Vector3(rng.randf_range(-265, 265), rng.randf_range(37, 58), rng.randf_range(-305, 65))
-		for l in range(3):
-			var cloud := Model.ellipsoid(self, spot + Vector3(l * 9, sin(l) * 1.6, 0), Vector3(19 + l * 5, 4.5 + l * 0.8, 8.5), Color("f5f4df"))
-			cloud.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	atmosphere.moon.directional_shadow_max_distance = 60
+	sky_environment = atmosphere.environment
+	sky_environment.sky.radiance_size = Sky.RADIANCE_SIZE_128
+	sky_environment.sky.process_mode = Sky.PROCESS_MODE_REALTIME
+	sky_environment.fog_enabled = true
+	sky_environment.fog_sky_affect = 0.035
+	sky_environment.fog_density = 0.0038
+	sky_environment.fog_light_color = Color("b8d2df")
+	sky_environment.fog_aerial_perspective = 0.62
+	update_daylight(0.0, 1.0)
 
-func update_daylight(time: float, delta: float, viewpoint := Vector3.ZERO) -> void:
-	sun_disc.position = viewpoint + sun_direction * 380.0
+func update_daylight(time: float, delta: float, _viewpoint := Vector3.ZERO) -> void:
 	sky_clock -= delta
 	if sky_clock > 0.0:
 		return
 	sky_clock = 0.18
-	var orbit := fposmod(time / 480.0 + 0.235, 1.0) * TAU
-	var height := sin(orbit)
-	night = height < -0.10
-	var daylight := smoothstep(-0.20, 0.32, height)
-	var twilight := (1.0 - smoothstep(0.0, 0.45, absf(height))) * 0.74
-	sun_direction = Vector3(cos(orbit) * 0.87, height, -0.49).normalized()
-	sun.look_at(sun.position - sun_direction)
-	sun_disc.position = viewpoint + sun_direction * 380.0
-	sun_disc.visible = height > -0.012
-	sun.light_energy = 1.03 * smoothstep(0.0, 0.39, height)
-	sun.light_color = Color("fff2d8").lerp(Color("ffc287"), twilight)
-	sky_material.sky_top_color = Color("152342").lerp(Color("4f91bd"), daylight)
-	sky_material.sky_horizon_color = Color("414e68").lerp(Color("e4efd6"), daylight).lerp(Color("e6a17d"), twilight)
-	sky_material.ground_horizon_color = sky_material.sky_horizon_color
-	sky_material.ground_bottom_color = Color("151e2c").lerp(Color("56774c"), daylight)
-	sky_environment.fog_light_color = Color("313e58").lerp(Color("b4d6bf"), daylight)
-	sky_environment.ambient_light_color = Color("9cb8ec").lerp(Color("e5f2ff"), daylight)
-	sky_environment.ambient_light_energy = lerpf(0.32, 0.51, daylight)
+	# Start shortly before midday. Advance the lunar calendar only at midnight.
+	var hours := time * (24.0 / 480.0) + 11.64
+	var day := floori(hours / 24.0)
+	if day != sky_day:
+		atmosphere.tod.day += day - sky_day
+		sky_day = day
+	atmosphere.current_time = fposmod(hours, 24.0)
+	sun_direction = sun.basis.z
+	night = sun_direction.y < -0.10
+	var daylight := smoothstep(-0.2, 0.32, sun_direction.y)
+	var dusk := 1.0 - smoothstep(0.0, 0.34, absf(sun_direction.y))
+	var haze := Color("34465f").lerp(Color("b8d2df"), daylight)
+	sky_environment.fog_light_color = haze.lerp(Color("efb88a"), dusk * 0.54)
+	sky_environment.ambient_light_energy = lerpf(0.60, 0.90, daylight)
+	sky_environment.ambient_light_color = Color("809dc8").lerp(Color("dfecff"), daylight)
 
 func river_center(z: float) -> float:
 	var bends := smoothstep(173.0, 325.0, absf(z))
@@ -183,6 +172,11 @@ func trunks_near(at: Vector3) -> PackedVector3Array:
 	nearby.append_array(terrain.nearby(at, "trunks"))
 	return nearby
 
+func update_water(rain: float, wind: Vector3) -> void:
+	for surface in water_surfaces:
+		surface.set_shader_parameter("rainfall", rain)
+		surface.set_shader_parameter("breeze", Vector2(wind.x, wind.z))
+
 func make_river() -> void:
 	for strip_i in range(2):
 		var mesh := SurfaceTool.new()
@@ -205,11 +199,35 @@ func make_river() -> void:
 			var surface := ShaderMaterial.new()
 			surface.shader = RiverShader
 			river.material_override = surface
+			water_surfaces.append(surface)
 		else:
 			(river.material_override as StandardMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED
 		river.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
+	var local := RandomNumberGenerator.new()
+	local.seed = 972
+	for section in range(-16, 16):
+		var center := Vector3(river_center(section * 64 + 32), 0, section * 64 + 32)
+		var reeds := preload("res://botany.gd").new()
+		for clump in range(11):
+			var z := section * 64.0 + local.randf_range(0, 64)
+			var side := -1.0 if clump % 2 == 0 else 1.0
+			var root := Vector3(river_center(z) + side * 4.26, 0, z)
+			root.y = ground_at(root) - 0.41
+			reeds.rushes(root - center, local)
+		reeds.attach(self, 85.0).position = center
+
 func make_pond(pond: Vector3) -> void:
+	var local := RandomNumberGenerator.new()
+	local.seed = hash(pond)
+	var reeds := preload("res://botany.gd").new()
+	var center := Vector3(pond.x, 0, pond.y)
+	for i in range(20):
+		var angle := local.randf_range(0, TAU)
+		var root := Vector3(cos(angle), 0, sin(angle)) * (pond.z + 0.28)
+		root.y = ground_at(center + root) - 0.41
+		reeds.rushes(root, local)
+	reeds.attach(self, 85.0).position = center
 	for layer in range(2):
 		var fan := SurfaceTool.new()
 		fan.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -229,70 +247,94 @@ func make_pond(pond: Vector3) -> void:
 			calm.shader = RiverShader
 			calm.set_shader_parameter("pond", true)
 			patch.material_override = calm
+			water_surfaces.append(calm)
 		else:
 			(patch.material_override as StandardMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED
 
 func make_trees() -> void:
-	var bark := CylinderMesh.new()
-	bark.top_radius = 0.29
-	bark.bottom_radius = 0.58
-	bark.radial_segments = 6
-	bark.rings = 1
-	bark.height = 1.0
-	var foliage := CylinderMesh.new()
-	foliage.top_radius = 0.04
-	foliage.bottom_radius = 1.0
-	foliage.radial_segments = 6
-	foliage.rings = 1
-	foliage.height = 1.0
 	var stems: Array[Transform3D] = []
-	var crowns: Array = [[], [], []]
+	var crowns: Array[Transform3D] = []
+	var leaves: Array[Transform3D] = []
 	for i in range(780):
-		var x := rng.randf_range(-171, 171)
-		var z := rng.randf_range(-240, 48)
-		if shore_gap(Vector3(x, 0, z)) < 3.5 or (absf(x) < 11.5 and z > -53) or (absf(x + 1) < 9 and z < -53 and z > -84):
+		var point := Vector3(rng.randf_range(-171, 171), 0, rng.randf_range(-240, 48))
+		if shore_gap(point) < 3.5 or (absf(point.x) < 11.5 and point.z > -53) or (absf(point.x + 1) < 9 and point.z < -53 and point.z > -84):
 			continue
-		if Vector2(x, z).distance_to(Vector2(BLOOM.x, BLOOM.z)) < 6 or Vector2(x, z).distance_to(Vector2(NEW_NEST.x, NEW_NEST.z)) < 6:
+		if near_bloom(point, 4.5) or point.distance_to(NEW_NEST) < 6:
 			continue
+		point.y = terrain.height_at(point.x, point.z)
 		var h := rng.randf_range(5.3, 15.9)
-		var w := rng.randf_range(1.4, 3.35)
-		stems.append(transform_at(Vector3(x, h * 0.30, z), Vector3(1, h * 0.62, 1)))
-		if absf(x) < 90 and z > -165:
-			trunks.append(Vector3(x, h * 0.62, z))
-		for l in range(3):
-			var spread := w * (1.17 - l * 0.21)
-			crowns[(i + l) % 3].append(transform_at(Vector3(x, h * (0.53 + l * 0.17), z), Vector3(spread, h * 0.56, spread)))
-	batch(bark, stems, Color("665244"))
-	var palette := [Color("254f45"), Color("366455"), Color("4d7758")]
-	for group in range(3):
-		batch(foliage, crowns[group], palette[group], 0.17)
+		var w := rng.randf_range(1.7, 3.4)
+		var radius := 0.7 + h * 0.025
+		stems.append(transform_at(point + Vector3.UP * (h * 0.32 - 0.14), Vector3(radius, h * 0.64 + 0.28, radius)))
+		trunks.append(point + Vector3.UP * h * 0.64)
+		if i % 5 == 0 or shore_gap(point) < 10.0:
+			for lobe in range(3):
+				var heading := Vector3.FORWARD.rotated(Vector3.UP, lobe * 2.399 + point.x)
+				var at := point + heading * w * 0.54 + Vector3.UP * h * (0.62 + lobe * 0.06)
+				leaves.append(transform_at(at, Vector3(w * 1.5, h * 0.51, w * 1.6)))
+		else:
+			for tier in range(4):
+				var span := w * (1.19 - tier * 0.205)
+				var at := point + Vector3.UP * h * (0.44 + tier * 0.126)
+				crowns.append(transform_at(at, Vector3(span, h * 0.42, span)))
+	batch(terrain.bark, stems, Color("665244"))
+	batch(foliage.conifer, crowns, Color("38644c"), 0.17)
+	batch(foliage.broadleaf, leaves, Color("6d8f46"), 0.14)
 
 func make_meadow() -> void:
-	var mesh := SphereMesh.new()
-	mesh.radial_segments = 5
-	mesh.rings = 3
+	# The fern thicket provides cover on the introductory hawk route.
+	var thicket: Array[Transform3D] = []
+	for i in range(64):
+		var at := COVER + Vector3(rng.randf_range(-4.0, 4.0), 0, rng.randf_range(-2.2, 2.2))
+		at.y = terrain.height_at(at.x, at.z)
+		thicket.append(transform_at(at, Vector3(1.3, rng.randf_range(1.4, 2.1), 1.3)))
+	batch(foliage.fern, thicket, Color("809d46"), 0.12)
+
+func scatter_understory(tile: Node3D, key: Vector2i) -> void:
+	var local := RandomNumberGenerator.new()
+	local.seed = hash(Vector3i(key.x, key.y, Terrain.SEED + 26))
 	var grass: Array[Transform3D] = []
-	var clover: Array[Transform3D] = []
-	for i in range(1800):
-		var p := Vector3(rng.randf_range(-62, 65), 0, rng.randf_range(-150, 30))
-		if shore_gap(p) < 1.8:
+	var fronds: Array[Transform3D] = []
+	var rocks: Array[Transform3D] = []
+	var corner := Vector2(key) * Terrain.TILE
+	for i in range(98):
+		var center := corner + Vector2(local.randf(), local.randf()) * Terrain.TILE
+		var anchor := Vector3(center.x, 0, center.y)
+		if near_bloom(anchor, 5.6):
 			continue
-		if i % 6:
-			grass.append(transform_at(p, Vector3(rng.randf_range(0.22, 0.7), rng.randf_range(0.39, 0.91), 0.27)))
-		else:
-			clover.append(transform_at(p + Vector3.UP * 0.08, Vector3(0.43, 0.27, 0.35)))
-	batch(mesh, grass, Color("5f8149"), 0.24)
-	batch(mesh, clover, Color("b6bd64"))
-	for i in range(11):
-		Model.ellipsoid(self, Vector3(10 + sin(i * 2.0) * 10, 0.07, 12 - i * 14), Vector3(1.9, 1.1, 1.5), Color("9a9e83"))
+		var shore := shore_gap(anchor)
+		var is_rock := i % 11 == 0
+		var is_fern := not is_rock and (i % 5 == 0 or shore < 8.0)
+		var count := 4 if is_rock or is_fern else 11
+		for j in range(count):
+			var yaw := TAU * local.randf()
+			var spread := local.randf_range(0.0, 1.7 if is_rock or is_fern else 3.4)
+			var point := Vector3(center.x + cos(yaw) * spread, 0, center.y + sin(yaw) * spread)
+			if shore_gap(point) < 1.4:
+				continue
+			point.y = terrain.height_at(point.x, point.z)
+			var scale_factor := local.randf_range(0.79, 1.55)
+			var shape := Basis(Vector3.UP, yaw)
+			if is_rock:
+				shape = shape.scaled_local(Vector3(0.56, 0.29, 0.37) * scale_factor)
+				rocks.append(Transform3D(shape, point))
+			elif is_fern:
+				fronds.append(Transform3D(shape.scaled_local(Vector3.ONE * scale_factor), point))
+			else:
+				grass.append(Transform3D(shape.scaled_local(Vector3(1.52, 1.06, 1.52) * scale_factor), point))
+	batch(foliage.tuft, grass, Color("8e9d52"), 0.08, tile)
+	batch(foliage.fern, fronds, Color("628636"), 0.11, tile)
+	batch(foliage.stone, rocks, Color("858376"), 0.0, tile)
 
 func make_branching_trees() -> void:
+	var crowns: Array[Transform3D] = []
 	var landmarks := [Vector3(-9, 0, 4), Vector3(10, 0, -14), Vector3(-12, 0, -29), Vector3(14, 0, -52), Vector3(-13, 0, -74), Vector3(17, 0, -96), Vector3(41, 0, -115), Vector3(-26, 0, -118), Vector3(48, 0, -149)]
 	for i in range(landmarks.size()):
 		var base: Vector3 = landmarks[i]
+		base.y = terrain.height_at(base.x, base.z)
 		var height := 9.3 + (i % 3) * 2.4
 		stick(base, base + Vector3(0, height, 0), 0.80, 0.32)
-		trunks.append(Vector3(base.x, height, base.z))
+		trunks.append(Vector3(base.x, base.y + height, base.z))
 		for j in range(5):
 			var yaw := i * 1.8 + j * 2.399
 			var heading := Vector3(cos(yaw), 0, sin(yaw))
@@ -306,8 +348,9 @@ func make_branching_trees() -> void:
 				perches.append(start.lerp(fork, sample / 5.0) + Vector3.UP * 0.30)
 			for sample in range(1, 5):
 				perches.append(fork.lerp(tip, sample / 5.0) + Vector3.UP * 0.19)
-			var leaves := Model.ellipsoid(self, tip + Vector3.UP * 1.2, Vector3(4.8, 2.8, 4.1), Color("4e7b4b") if j % 2 else Color("3d6544"))
-			leaves.rotation.y = yaw
+			crowns.append(transform_at(tip + Vector3.UP * 0.45, Vector3(3.8, 2.7, 3.8)))
+		crowns.append(transform_at(base + Vector3.UP * height, Vector3(4.1, 3.1, 4.3)))
+	batch(foliage.broadleaf, crowns, Color("648a41"), 0.14)
 
 func stick(from: Vector3, to: Vector3, root_radius: float, tip_radius: float, parent: Node3D = null) -> void:
 	var trunk := CylinderMesh.new()
@@ -345,22 +388,20 @@ func batch(mesh: Mesh, transforms: Array, color: Color, wind := 0.0, parent: Nod
 	var instance := MultiMeshInstance3D.new()
 	var batch_mesh := MultiMesh.new()
 	batch_mesh.transform_format = MultiMesh.TRANSFORM_3D
+	if mesh == terrain.pine:
+		mesh = foliage.conifer
+	elif mesh == terrain.broadleaf:
+		mesh = foliage.broadleaf
 	batch_mesh.mesh = mesh
 	batch_mesh.instance_count = transforms.size()
 	for i in range(transforms.size()):
 		batch_mesh.set_instance_transform(i, transforms[i])
 	instance.multimesh = batch_mesh
-	if wind > 0.0:
-		var material := ShaderMaterial.new()
-		material.shader = CanopyShader
-		material.set_shader_parameter("leaf_tint", color)
-		material.set_shader_parameter("wind_strength", wind)
-		instance.material_override = material
-	else:
-		var material := StandardMaterial3D.new()
-		material.albedo_color = color
-		material.roughness = 1.0
-		instance.material_override = material
+	if mesh == foliage.tuft or mesh == foliage.fern or mesh == foliage.stone:
+		instance.visibility_range_end = 127.0
+		instance.visibility_range_end_margin = 8.0
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	instance.material_override = foliage.material_for(color, wind)
 	(self if parent == null else parent).add_child(instance)
 
 func make_nest(at: Vector3) -> void:
@@ -377,12 +418,37 @@ func make_nest(at: Vector3) -> void:
 	if at == NEW_NEST:
 		Model.ellipsoid(nest, Vector3(0, 0.16, 0), Vector3(0.48, 0.68, 0.48), Color("ecf4dc"))
 
+func near_bloom(at: Vector3, radius: float) -> bool:
+	var origin := Vector2(at.x, at.z)
+	if origin.distance_squared_to(Vector2(BLOOM.x, BLOOM.z)) < radius * radius:
+		return true
+	for plant: Node3D in evolution_blooms.values():
+		if absf(plant.position.x - at.x) < radius and absf(plant.position.z - at.z) < radius:
+			return true
+	return false
+
 func make_flower() -> void:
 	flower = blossom(BLOOM, Color("f7a7f2"))
 	flower.hide()
 
 func add_species_bloom(species: String, at: Vector3, color: Color) -> void:
-	at.y = ground_at(at) + 1.5
+	# Find a level patch near each landmark, favouring high ground for soaring birds.
+	var best := INF
+	var origin := at
+	for i in range(33):
+		var angle := i * 2.39996
+		var point := origin + Vector3(cos(angle), 0, sin(angle)) * sqrt(i) * 4.0
+		if shore_gap(point) < 3.0:
+			continue
+		var slope := absf(ground_at(point + Vector3.RIGHT) - ground_at(point - Vector3.RIGHT))
+		slope += absf(ground_at(point + Vector3.BACK) - ground_at(point - Vector3.BACK))
+		var cost := slope + origin.distance_to(point) * 0.014
+		if species in ["falcon", "eagle", "swift", "raven"]:
+			cost -= ground_at(point) * 0.11
+		if cost < best:
+			best = cost
+			at = point
+	at.y = ground_at(at) + 0.95
 	var plant := blossom(at, color)
 	plant.hide()
 	evolution_blooms[species] = plant
@@ -391,16 +457,15 @@ func blossom(at: Vector3, color: Color) -> Node3D:
 	var plant := Node3D.new()
 	add_child(plant)
 	plant.position = at
-	Model.ellipsoid(plant, Vector3(0, -0.9, 0), Vector3(0.22, 1.9, 0.22), Color("65bc67"))
-	for i in range(7):
-		var angle := i * TAU / 7.0
-		var petal := Model.ellipsoid(plant, Vector3(cos(angle), 0.13, sin(angle)) * 0.63, Vector3(0.92, 0.25, 0.57), color)
-		petal.rotation.y = -angle
-		var material := petal.material_override as StandardMaterial3D
-		material.emission_enabled = true
-		material.emission = color
-		material.emission_energy_multiplier = 1.05
-	Model.ellipsoid(plant, Vector3(0, 0.12, 0), Vector3(0.7, 0.29, 0.7), Color("ffe7a2"))
+	var botany := preload("res://botany.gd").new()
+	var height := at.y - ground_at(at) + 0.37
+	botany.flower(Vector3.DOWN * height, height, 0.58, color, at.x * 0.17)
+	for i in range(9):
+		var angle := i * 2.4
+		var offset := Vector3(cos(angle), 0, sin(angle)) * (0.51 + i * 0.145)
+		offset.y = ground_at(at + offset) - 0.39 - at.y
+		botany.flower(offset, 0.38 + 0.3 * absf(sin(angle)), 0.12 + 0.013 * i, color.lightened(0.22), angle)
+	botany.attach(plant, 135.0)
 	var shaft := CylinderMesh.new()
 	shaft.top_radius = 0.54
 	shaft.bottom_radius = 1.1
@@ -412,17 +477,14 @@ func blossom(at: Vector3, color: Color) -> Node3D:
 	beam.set_shader_parameter("tint", color)
 	glow.material_override = beam
 	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	for i in range(8):
-		var swirl := i * 2.399
-		var light := Model.ellipsoid(plant, Vector3(cos(swirl), 1.5 + i * 1.72, sin(swirl)), Vector3.ONE * (0.17 + (i % 2) * 0.13), color)
-		var gem := light.material_override as StandardMaterial3D
-		gem.emission_enabled = true
-		gem.emission = color
-		gem.emission_energy_multiplier = 1.4
-		light.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	glow.visibility_range_begin = 12.0
+	glow.visibility_range_begin_margin = 3.0
 	var lamp := OmniLight3D.new()
 	lamp.light_color = color
-	lamp.light_energy = 2.0
-	lamp.omni_range = 10
+	lamp.light_energy = 0.68
+	lamp.omni_range = 3.5
+	lamp.distance_fade_enabled = true
+	lamp.distance_fade_begin = 14.0
+	lamp.distance_fade_length = 6.0
 	plant.add_child(lamp)
 	return plant

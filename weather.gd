@@ -90,6 +90,7 @@ func step(delta: float) -> void:
 		var strength := randf_range(0.22, 1.45) + rain * 0.95
 		gust = prevailing.rotated(Vector3.UP, swing) * strength
 	wind = wind.lerp(gust, 1.0 - exp(-delta * 1.2))
+	game.world.foliage.set_wind(wind)
 	streaks.visible = rain > 0.02 and game.camera.position.y >= -0.04
 	if streaks.visible:
 		var velocity := wind + Vector3.DOWN * 19.0
@@ -100,12 +101,16 @@ func step(delta: float) -> void:
 		streaks.multimesh.visible_instance_count = roundi(DROPS * rain)
 	# Apply cloud cover once per daylight refresh, after the sky resets its base values.
 	if is_equal_approx(game.world.sky_clock, 0.18):
-		var sky: ProceduralSkyMaterial = game.world.sky_material
-		var environment: Environment = game.world.sky_environment
+		var atmosphere: Sky3D = game.world.atmosphere
+		atmosphere.wind_speed = wind.length() * 2.1
+		atmosphere.wind_direction = atan2(-wind.x, wind.z)
+		atmosphere.sky.cirrus_coverage = lerpf(0.45, 0.85, rain)
+		atmosphere.sky.cumulus_coverage = lerpf(0.52, 0.93, rain)
+		atmosphere.sky.cumulus_intensity = lerpf(0.62, 0.26, rain)
+		atmosphere.sky.atm_day_tint = Color("cee8ff").lerp(Color("8394a5"), rain)
+		atmosphere.sky.sun_disk_intensity = lerpf(30.0, 0.25, rain)
+		atmosphere.sun_energy = lerpf(1.12, 0.22, rain)
+		var environment := atmosphere.environment
 		var cloud := Color("344357") if game.world.night else Color("8495a5")
-		sky.sky_top_color = sky.sky_top_color.lerp(cloud.darkened(0.3), rain * 0.82)
-		sky.sky_horizon_color = sky.sky_horizon_color.lerp(cloud, rain * 0.87)
 		environment.fog_light_color = environment.fog_light_color.lerp(cloud, rain * 0.84)
-		environment.fog_density = 0.0048 + 0.009 * rain
-		game.world.sun.light_energy *= 1.0 - rain * 0.74
-		game.world.sun_disc.visible = game.world.sun_disc.visible and rain < 0.45
+		environment.fog_density = 0.0038 + 0.009 * rain

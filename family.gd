@@ -222,7 +222,7 @@ func move_mate(delta: float) -> void:
 				return
 			var target := food.position + Vector3.UP * 0.24
 			if move_companion(mate, target, 8.7 if game.species == "kingfisher" else 6.9, delta):
-				var kind: String = food.get_meta("family_food", "fish")
+				var kind: String = food.get_meta("kind", food.get_meta("family_food", "fish"))
 				consume_patch(food, kind)
 				food = null
 				set_payload(kind)
@@ -268,7 +268,7 @@ func foraging_spot(anchor: Vector3, sequence: int) -> Vector3:
 	var at := anchor + Vector3(cos(angle) * 13.5, 0, sin(angle) * 13.5)
 	if game.world.water_at(at):
 		at = game.world.bank_point(at, 2.7)
-	at.y = game.world.ground_at(at) + 0.07
+	at.y = game.world.ground_at(at) - 0.27
 	return at
 
 func select_food(anchor: Vector3, sequence: int) -> Node3D:
@@ -294,6 +294,9 @@ func select_food(anchor: Vector3, sequence: int) -> Node3D:
 				distance = fish.position.distance_to(anchor)
 		var river: Node3D = game.wildlife.closest_fish(anchor, distance)
 		return river if is_instance_valid(river) else selected
+	var local: Node3D = game.foraging.nearest_food(anchor, 28.0)
+	if is_instance_valid(local):
+		return local
 	var spot := foraging_spot(anchor, sequence + randi_range(0, 12))
 	var kind := "seed" if game.species in ["sparrow", "finch", "jay"] else "worm"
 	var patch: Node3D = game.draw_food(game.world, spot, kind)
@@ -304,7 +307,9 @@ func select_food(anchor: Vector3, sequence: int) -> Node3D:
 	return patch
 
 func consume_patch(patch: Node3D, kind: String) -> void:
-	if kind == "fish":
+	if patch.has_meta("site"):
+		game.foraging.harvest(patch, game.elapsed)
+	elif kind == "fish":
 		game.ecology.catch_fish(patch, game.elapsed)
 	else:
 		game.food_drops.erase(patch)

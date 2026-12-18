@@ -24,13 +24,16 @@ func populate(woodland: Node3D) -> void:
 		var worm := Node3D.new()
 		add_child(worm)
 		worm.position = FORAGE[i]
+		worm.position.y = woodland.ground_at(worm.position) - 0.29
 		for j in range(7):
 			Bird.ellipsoid(worm, Vector3(j * 0.1 - 0.3, sin(j * 0.9) * 0.066, cos(j * 0.7) * 0.099), Vector3(0.16, 0.13, 0.133), Color("df9c82"))
 		worms.append(worm)
 		for j in range(11):
 			var angle := j * 2.4
 			var scatter := Vector3(cos(angle) * (0.45 + j * 0.16), -0.11, sin(angle) * (0.45 + j * 0.16))
-			var seed_piece := Bird.ellipsoid(self, FORAGE[i] + scatter, Vector3(0.11, 0.055, 0.18), Color("ead195"))
+			var spot: Vector3 = FORAGE[i] + scatter
+			spot.y = woodland.ground_at(spot) - 0.33
+			var seed_piece := Bird.ellipsoid(self, spot, Vector3(0.11, 0.055, 0.18), Color("ead195"))
 			seeds.append(seed_piece)
 		for j in range(3):
 			var glow := Bird.ellipsoid(self, FORAGE[i], Vector3.ONE * (0.15 + j * 0.025), Color("f4e68d"))
@@ -57,7 +60,7 @@ func populate(woodland: Node3D) -> void:
 		fish.append(swimmer)
 	for i in range(13):
 		var point := Woods.NEW_NEST + Vector3(3.6 + sin(i * 1.9) * 1.7, 0, -3.2 + cos(i * 1.9) * 2.8)
-		point.y = woodland.ground_at(point) - 0.15
+		point.y = woodland.ground_at(point) - 0.325
 		seeds.append(Bird.ellipsoid(self, point, Vector3(0.13, 0.07, 0.22), Color("ead195")))
 	populate_flock()
 	make_prospect("sparrow", "Female", Vector3(5.8, 0.42, 2.0))

@@ -1,0 +1,48 @@
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Shader" path="res://ground.gdshader" id="1_ground"]
+
+[sub_resource type="FastNoiseLite" id="FastNoiseLite_soil"]
+seed = 148921
+frequency = 0.068
+fractal_octaves = 5
+
+[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_soil"]
+seamless = true
+noise = SubResource("FastNoiseLite_soil")
+
+[sub_resource type="Terrain3DMaterial" id="Terrain3DMaterial_valley"]
+shader_override = ExtResource("1_ground")
+shader_override_enabled = true
+_shader_parameters = {
+&"soil_noise": SubResource("NoiseTexture2D_soil")
+}
+
+[sub_resource type="Image" id="Image_ground"]
+data = {
+"data": PackedByteArray(88, 128, 69, 255, 83, 125, 67, 255, 92, 134, 65, 255, 101, 140, 74, 255, 91, 132, 69, 255),
+"format": "RGBA8",
+"height": 2,
+"mipmaps": true,
+"width": 2
+}
+
+[sub_resource type="ImageTexture" id="ImageTexture_ground"]
+image = SubResource("Image_ground")
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_soil"]
+name = "Valley floor"
+albedo_texture = SubResource("ImageTexture_ground")
+
+[sub_resource type="Terrain3DAssets" id="Terrain3DAssets_valley"]
+texture_list = Array[Terrain3DTextureAsset]([SubResource("Terrain3DTextureAsset_soil")])
+
+[node name="Valley" type="Terrain3D"]
+data_directory = "res://valley"
+assets = SubResource("Terrain3DAssets_valley")
+material = SubResource("Terrain3DMaterial_valley")
+collision_mode = 0
+mesh_lods = 4
+mesh_size = 32
+vertex_spacing = 3.0
+free_editor_textures = false

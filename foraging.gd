@@ -10,6 +10,7 @@ var center := Vector2i.MAX
 var cells: Dictionary[Vector2i, Node3D] = {}
 var depleted: Dictionary[Vector2i, float] = {}
 var fish: Array[Node3D] = []
+var foliage: Dictionary[Vector2i, Node3D] = {}
 var next_check := 0.0
 
 func update(observer: Vector3, time: float, delta: float) -> void:
@@ -57,6 +58,9 @@ func stream(key: Vector2i) -> void:
 				if ready > game.elapsed:
 					depleted[site] = ready
 			patch.queue_free()
+			if foliage.has(site):
+				foliage[site].queue_free()
+				foliage.erase(site)
 			cells.erase(site)
 	for x in range(-RADIUS, RADIUS + 1):
 		for z in range(-RADIUS, RADIUS + 1):
@@ -79,6 +83,8 @@ func make_patch(site: Vector2i) -> void:
 	cells[site] = patch
 	patch.visible = not depleted.has(site)
 	if game.world.water_at(at):
+		if game.world.shore_gap(at) > -1.2:
+			at = game.world.bank_point(at, -1.6)
 		at.y = -0.76
 		patch.position = at
 		patch.set_meta("home", at)
@@ -87,25 +93,75 @@ func make_patch(site: Vector2i) -> void:
 		Bird.ellipsoid(patch, Vector3.ZERO, Vector3(0.37, 0.27, 0.89), Color("aecfbc"))
 		Bird.ellipsoid(patch, Vector3(0, 0, 0.46), Vector3(0.09, 0.36, 0.34), Color("588c88"))
 		return
-	at.y = game.world.ground_at(at) - 0.25
-	patch.position = at
-	var food := "worm" if game.world.shore_gap(at) < 4 or rng.randf() < 0.32 else "seed"
-	if food == "seed" and rng.randf() < 0.42:
-		food = "berry"
+	# Sample a patch of woodland for sheltered soil, meadow or forest edge.
+	var trunks: PackedVector3Array = game.world.trunks_near(at)
+	var best := INF
+	var chosen := at
+	var food := "seed"
+	var prefer_edge := rng.randf() < 0.54
+	for i in range(9):
+		var candidate := Vector3(site.x * CELL + rng.randf_range(1, 19), 0, site.y * CELL + rng.randf_range(1, 19))
+		var bank: float = game.world.shore_gap(candidate)
+		if bank < 1.1 or game.world.near_bloom(candidate, 2.2):
+			continue
+		var shade := 100.0
+		for trunk in trunks:
+			if absf(trunk.x - candidate.x) < 10.0:
+				shade = minf(shade, Vector2(trunk.x - candidate.x, trunk.z - candidate.z).length())
+		if shade < 1.6:
+			continue
+		var slope: float = absf(game.world.ground_at(candidate + Vector3.RIGHT) - game.world.ground_at(candidate - Vector3.RIGHT))
+		slope += absf(game.world.ground_at(candidate + Vector3.BACK) - game.world.ground_at(candidate - Vector3.BACK))
+		var penalty := 0.0
+		if prefer_edge and shade > 6.5 and bank > 5.0:
+			penalty = 0.42
+		var score := slope + penalty + rng.randf_range(0.0, 0.23)
+		if score < best:
+			chosen = candidate
+			best = score
+			food = "worm" if bank < 4.8 or shade < 3.1 else ("berry" if shade < 6.5 else "seed")
+	if best == INF and game.world.shore_gap(chosen) < 1.1:
+		chosen = game.world.bank_point(chosen, 1.7)
+	chosen.y = game.world.ground_at(chosen) - 0.37
+	var bush := Node3D.new()
+	game.world.add_child(bush)
+	foliage[site] = bush
+	bush.position = chosen
+	var plant := preload("res://botany.gd").new()
+	plant.forage_plant(food, rng)
+	plant.attach(bush, 40.0)
+	patch.position = chosen
 	patch.set_meta("kind", food)
-	for i in range(3):
-		var piece: Node3D = game.draw_food(patch, Vector3(cos(i * 2.1), 0, sin(i * 2.1)) * 0.27, food)
-		piece.scale = Vector3.ONE * 1.65
+	patch.set_meta("site", site)
+	if food == "berry":
+		patch.position.y += 0.43
+	for i in range(4 if food == "berry" else 3):
+		var angle := i * 2.4
+		var offset := Vector3(cos(angle), 0, sin(angle)) * (0.35 if food == "berry" else 0.22)
+		offset.y = rng.randf_range(-0.05, 0.08) if food == "berry" else game.world.ground_at(chosen + offset) - 0.31 - chosen.y
+		var piece: Node3D = game.draw_food(patch, offset, food)
+		piece.scale = Vector3.ONE * (0.86 if food == "berry" else 1.32)
 		piece.rotation.y = rng.randf_range(-PI, PI)
 
+func nearest_food(at: Vector3, reach: float) -> Node3D:
+	var closest: Node3D
+	for patch: Node3D in cells.values():
+		if patch.visible and patch.has_meta("kind"):
+			var gap := patch.position.distance_to(at)
+			if gap < reach:
+				closest = patch
+				reach = gap
+	return closest
+
+func harvest(patch: Node3D, time: float) -> String:
+	if not is_instance_valid(patch) or patch.is_queued_for_deletion() or not patch.visible:
+		return ""
+	patch.hide()
+	depleted[patch.get_meta("site")] = time + 48.0
+	return patch.get_meta("kind")
+
 func forage(at: Vector3, time: float) -> String:
-	for site in cells:
-		var patch := cells[site]
-		if patch.visible and patch.has_meta("kind") and patch.position.distance_squared_to(at) < 2.25:
-			patch.hide()
-			depleted[site] = time + 48.0
-			return patch.get_meta("kind")
-	return ""
+	return harvest(nearest_food(at, 1.5), time)
 
 func find_fish(at: Vector3, facing: Vector3, reach: float) -> Node3D:
 	var best: Node3D

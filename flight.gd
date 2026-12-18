@@ -223,6 +223,7 @@ func _physics_process(delta: float) -> void:
 	elapsed += delta
 	world.update_daylight(elapsed, delta, camera.position)
 	weather.step(delta)
+	world.update_water(weather.rain, weather.wind)
 	ecology.simulate(delta, elapsed, player if species == "kingfisher" else null)
 	world.terrain.update(player.position)
 	if not started:
@@ -376,7 +377,7 @@ func feed(delta: float, call: bool) -> void:
 				carry_food("worm")
 				break
 		return
-	var worm: Vector3 = Ecosystem.FORAGE[forage_patch]
+	var worm: Vector3 = ecology.worms[forage_patch].position
 	var branch := Woodland.HOME + Vector3(-0.95, 0.52, -0.16)
 	feed_timer -= delta
 	match forage_phase:
@@ -709,7 +710,6 @@ func advance_mission(delta: float, use: bool) -> void:
 				show_message("You lost the hawk. Follow the river to the flower.")
 				update_mission()
 		Life.FLOWER:
-			world.flower.rotation.y += delta * 0.7
 			if use and player.position.distance_to(Woodland.BLOOM) < 3.8:
 				game_hud.open_bloom("kingfisher")
 		Life.EGG:
@@ -1006,7 +1006,7 @@ func ground_interact() -> void:
 			var kind: String = foraging.forage(player.position, elapsed)
 			if kind.is_empty():
 				kind = wildlife.forage_at(player.position)
-			if kind.is_empty() and player.position.y <= 1.05:
+			if kind.is_empty():
 				kind = ecology.forage_at(player.position, elapsed)
 			if not kind.is_empty():
 				carry_food(kind)

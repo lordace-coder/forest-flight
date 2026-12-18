@@ -22,5 +22,14 @@ func _initialize() -> void:
 	for license_name in licenses:
 		file.store_line("\n" + license_name)
 		file.store_line(licenses[license_name])
+	for path in [
+		"res://addons/terrain_3d/LICENSE.txt",
+		"res://addons/sky_3d/LICENSE.txt",
+		"res://addons/sky_3d/shaders/LICENSE",
+		"res://addons/sky_3d/assets/thirdparty/textures/moon/LICENSE.md",
+		"res://addons/sky_3d/assets/thirdparty/textures/milkyway/LICENSE.md",
+	]:
+		file.store_line("\n" + path)
+		file.store_line(FileAccess.get_file_as_string(path))
 	file.close()
 	quit()

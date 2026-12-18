@@ -360,6 +360,7 @@ func _draw() -> void:
 	elif get_tree().paused:
 		draw_rect(Rect2(0, 0, 1280, 720), Color(0.02, 0.07, 0.035, 0.58))
 		panel(Rect2(468, 244, 344, 286), 20)
+		words("The Milky Way panorama © ESO/S. Brunier  ·  CC BY 4.0  ·  Original and modified", Vector2(640, 572), 14, IVORY, true)
 		words("Paused", Vector2(640, 299), 34, IVORY, true)
 		words("On-screen controls", Vector2(640, 335), 17, IVORY, true)
 		for i in range(CONTROL_OPTIONS.size()):
