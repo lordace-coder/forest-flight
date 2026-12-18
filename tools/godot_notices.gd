@@ -23,6 +23,8 @@ func _initialize() -> void:
 		file.store_line("\n" + license_name)
 		file.store_line(licenses[license_name])
 	for path in [
+		"res://forest_assets/LICENSE.txt",
+		"res://forest_assets/README.md",
 		"res://addons/terrain_3d/LICENSE.txt",
 		"res://addons/sky_3d/LICENSE.txt",
 		"res://addons/sky_3d/shaders/LICENSE",

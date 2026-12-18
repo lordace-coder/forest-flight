@@ -41,6 +41,7 @@ func update(observer: Vector3, time: float, delta: float) -> void:
 		var before := swimmer.global_position
 		var step := before.move_toward(goal, delta * (3.4 if offset.length_squared() < 6.0 else 1.9))
 		if game.world.water_at(step):
+			step.y = maxf(step.y, game.world.bed_height(step) + 0.16)
 			swimmer.global_position = step
 		var heading := step - before
 		if heading.length_squared() > 0.00001:
@@ -85,7 +86,7 @@ func make_patch(site: Vector2i) -> void:
 	if game.world.water_at(at):
 		if game.world.shore_gap(at) > -1.2:
 			at = game.world.bank_point(at, -1.6)
-		at.y = -0.76
+		at.y = maxf(-0.76, game.world.bed_height(at) + 0.16)
 		patch.position = at
 		patch.set_meta("home", at)
 		patch.set_meta("returns", depleted.get(site, 0.0))

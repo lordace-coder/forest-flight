@@ -141,6 +141,18 @@ mat3 align_to_vector(vec3 normal) {
 	return mat3(tangent, normal, bitangent);
 }
 
+// Forest Flight cuts its waterways out in the terrain fragment shader.
+uniform vec3 ponds[4];
+bool wet_bank(vec2 p) {
+	float bends = smoothstep(173.0, 325.0, abs(p.y));
+	float river = 31.0 + 5.0 * sin(p.y * 0.046) + bends * (44.0 * sin(p.y * 0.009) + 23.0 * sin(p.y * 0.017));
+	if (abs(p.x - river) < 4.45) { return true; }
+	for (int i = 0; i < 4; i++) {
+		if (distance(p, ponds[i].xy) < ponds[i].z + 0.45) { return true; }
+	}
+	return false;
+}
+
 void start() {
 	// Create centered a grid
 	vec3 pos = vec3(float(INDEX % instance_rows), 0.0, float(INDEX / instance_rows)) - float(instance_rows >>1u);
@@ -212,7 +224,7 @@ void start() {
 	float noise = textureLod(main_noise, uv, 0.0).r;
 	float clods = smoothstep(clod_min_threshold, clod_max_threshold, noise) * clod_scale_boost;
 	float patch = smoothstep(patch_min_threshold, patch_max_threshold, noise);
-	float width_modifier = 1.0 + 3.0 * smoothstep(0., max_dist, length(camera_position - pos));
+	float width_modifier = 1.0 + 0.34 * smoothstep(0., max_dist, length(camera_position - pos));
 
 	// Calculate scale
 	vec3 scale = vec3(
@@ -287,7 +299,7 @@ void start() {
 			pos.xz = vec2(100000.0);
 	}
 
-	if (length(camera_position - pos) > max_dist || get_index_coord(pos.xz).z < 0) {
+	if (length(camera_position - pos) > max_dist || index[3].z < 0 || wet_bank(pos.xz)) {
 		pos.y = 0. / 0.;
 		pos.xz = vec2(100000.0);
 	} else {

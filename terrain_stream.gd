@@ -13,6 +13,7 @@ var active := {}
 var wanted: Array[Vector2i] = []
 var center := Vector2i(9999, 9999)
 var valley: Terrain3D
+var meadow: Node3D
 var pine: CylinderMesh
 var bark: CylinderMesh
 var broadleaf: SphereMesh
@@ -24,6 +25,8 @@ func start(woodland: Node3D, at: Vector3) -> void:
 	valley = Valley.instantiate()
 	add_child(valley)
 	valley.material.set_shader_param("ponds", PackedVector3Array(world.PONDS))
+	if DisplayServer.get_name() != "headless":
+		plant_grass()
 	pine = CylinderMesh.new()
 	pine.top_radius = 0.02
 	pine.bottom_radius = 1.0
@@ -40,6 +43,40 @@ func start(woodland: Node3D, at: Vector3) -> void:
 	broadleaf.radial_segments = 8
 	broadleaf.rings = 4
 	refresh(at)
+
+func plant_grass() -> void:
+	meadow = preload("res://addons/terrain_3d/extras/particle_example/Terrain3DParticles.tscn").instantiate()
+	var mobile := OS.has_feature("mobile") or OS.has_feature("android")
+	meadow.grid_width = 3
+	meadow.cell_width = 8.0 if mobile else 12.0
+	meadow.instance_spacing = 0.3125 if mobile else 0.21875
+	meadow.process_fixed_fps = 15 if mobile else 24
+	meadow.shadow_mode = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	meadow.mesh = grass_clump()
+	var mat: ShaderMaterial = meadow.process_material.duplicate()
+	mat.set_shader_parameter("ponds", PackedVector3Array(world.PONDS))
+	mat.set_shader_parameter("texture_filter", -1)
+	mat.set_shader_parameter("clod_scale_boost", 0.13)
+	mat.set_shader_parameter("min_scale", Vector3(0.12, 0.12, 0.12))
+	mat.set_shader_parameter("max_scale", Vector3(0.18, 0.27, 0.18))
+	mat.set_shader_parameter("wind_strength", 0.38)
+	meadow.process_material = mat
+	valley.add_child(meadow)
+
+# Five blades per Terrain3D particle. No ribbon trails or alpha blending.
+func grass_clump() -> ArrayMesh:
+	var blades := SurfaceTool.new()
+	blades.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(5):
+		var out := Vector3(cos(i * 2.4), 0, sin(i * 2.4))
+		var side := out.cross(Vector3.UP) * 0.065
+		var foot := out * 0.18 - Vector3.UP * 0.49
+		var bend := foot + out * 0.07 + Vector3.UP * 0.43
+		var tip := foot + out * (0.21 + 0.04 * i) + Vector3.UP * (0.92 - i * 0.07)
+		for p in [foot - side, foot + side, bend - side, bend - side, foot + side, bend + side, bend - side, bend + side, tip]:
+			blades.set_normal((out + Vector3.UP).normalized())
+			blades.add_vertex(p)
+	return blades.commit()
 
 func warm_up() -> void:
 	for i in range(mini(12, wanted.size())):
@@ -145,6 +182,13 @@ func build_tile(key: Vector2i) -> void:
 			world.stick(branch, tip, 0.26, 0.065, tile)
 			for step in range(2, 7):
 				local_perches.append(branch.lerp(tip, step / 6.0) + Vector3.UP * 0.25)
+	# Do not offer NPCs or the player a landing inside another tree.
+	for i in range(local_perches.size() - 1, -1, -1):
+		var site := local_perches[i]
+		for trunk in local_trunks:
+			if Vector2(trunk.x - site.x, trunk.z - site.z).length_squared() < 1.0:
+				local_perches.remove_at(i)
+				break
 	tile.set_meta("trunks", local_trunks)
 	tile.set_meta("perches", local_perches)
 	world.batch(bark, trunks, Habitats.bark_tint(habitat), 0.0, tile)

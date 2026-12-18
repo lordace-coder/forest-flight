@@ -65,6 +65,12 @@ Press E to drink while moving slowly at a pond edge or riverbank. The river carr
 
 The starter route stays in the same place. Beyond it, seeded terrain and trees fill a valley about 1.9 km across. The game streams detailed ground, foliage, and perches near the player and uses simpler terrain in the distance. The green-and-gold HUD also works with a mouse or touch and has a live compass and minimap.
 
+## Terrain and sky
+
+Open `valley.tscn` in Godot to sculpt the Terrain3D landscape. Keep the region files in `valley/` with the scene. Flight, tree placement and ground food sample those heights directly. The river and ponds use separate beds, so check bank alignment after sculpting near water.
+
+Sky3D follows the game clock and weather. Its night sky includes an adapted [Milky Way panorama by ESO/S. Brunier](https://www.eso.org/public/images/eso0932a/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## Wildwood wildlife
 
 Birch Glens, Pine Ridges, Oldwood Groves, and Willow Banks have different trees and wildlife. Look for scattered birds adding sticks to nests, foraging for seeds and insects, diving for fish, and feeding their broods. Birds respond to calls nearby. You can also pick up food in the wild or hunt fish beyond the starter river.

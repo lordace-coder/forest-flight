@@ -59,11 +59,11 @@ extends Node3D
 		# Have to update aabb
 		if terrain and terrain.data:
 			var height_range: Vector2 = terrain.data.get_height_range()
-			var height: float = height_range[0] - height_range[1]
+			var height: float = height_range[1] - height_range[0] + 2.0
 			var aabb: AABB = AABB()
 			aabb.size = Vector3(cell_width, height, cell_width)
 			aabb.position = aabb.size * -0.5
-			aabb.position.y = height_range[1]
+			aabb.position.y = height_range[0] - 1.0
 			for p in particle_nodes:
 				p.custom_aabb = aabb
 		_set_offsets()
@@ -122,6 +122,7 @@ func _ready() -> void:
 		var parent: Node = get_parent()
 		if parent is Terrain3D:
 			terrain = parent
+			return # The terrain setter already creates the grid.
 	_create_grid()
 
 
@@ -139,7 +140,8 @@ func _physics_process(delta: float) -> void:
 				_position_grid(pos)
 				RenderingServer.material_set_param(process_material.get_rid(), "camera_position", pos )
 				last_pos = camera.global_position
-		_update_process_parameters()
+		if Engine.is_editor_hint():
+			_update_process_parameters()
 	else:
 		set_physics_process(false)
 
@@ -150,12 +152,14 @@ func _create_grid() -> void:
 		return
 	set_physics_process(true)
 	_set_offsets()
+	# The game uses read-only height maps. Bind them once per grid creation.
+	_update_process_parameters()
 	var hr: Vector2 = terrain.data.get_height_range()
-	var height: float = hr.x - hr.y
+	var height: float = hr.y - hr.x + 2.0
 	var aabb: AABB = AABB()
 	aabb.size = Vector3(cell_width, height, cell_width)
 	aabb.position = aabb.size * -0.5
-	aabb.position.y = hr.y
+	aabb.position.y = hr.x - 1.0
 	var half_grid: int = grid_width / 2
 	# Iterating the array like this allows identifying grid position, in case setting
 	# different mesh or materials is desired for LODs etc.
@@ -170,7 +174,7 @@ func _create_grid() -> void:
 			particle_node.process_material = process_material
 			particle_node.draw_pass_1 = mesh
 			particle_node.speed_scale = 1.0
-			particle_node.custom_aabb = aabb
+			particle_node.visibility_aabb = aabb
 			particle_node.cast_shadow = shadow_mode
 			particle_node.fixed_fps = process_fixed_fps
 			# This prevent minor grid alignment errors when the camera is moving very fast

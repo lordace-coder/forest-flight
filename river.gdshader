@@ -14,6 +14,7 @@ void fragment() {
 	vec2 p = world_position.xz;
 	float speed = pond ? 0.28 : 1.2;
 	vec2 flow = p + vec2(0.0, TIME * speed) - breeze * 0.08;
+	flow += sin(flow.yx * vec2(0.41, 0.27) + TIME * 0.22) * 0.84;
 	float swell = sin(dot(flow, vec2(1.05, 1.81)) + TIME * 0.37);
 	float riffle = sin(dot(flow, vec2(-3.74, 5.07)) + swell * 1.8);
 	float ripple = sin(dot(flow, vec2(9.24, 6.73)) + riffle + TIME * 1.4);
@@ -27,7 +28,7 @@ void fragment() {
 		float dist = length(offset) - age * 0.46;
 		gradient += offset * rainfall * 16.0 * (1.0 - age) * (1.0 - smoothstep(0.0, 0.065, abs(dist)));
 	}
-	float amplitude = (pond ? 0.038 : 0.071) + length(breeze) * 0.008;
+	float amplitude = (pond ? 0.019 : 0.036) + length(breeze) * 0.004;
 	vec3 up = normalize(vec3(gradient.x * amplitude, 1.0, gradient.y * amplitude));
 	NORMAL = normalize(mat3(VIEW_MATRIX) * up);
 	if (dot(NORMAL, VIEW) < 0.0) { NORMAL = -NORMAL; }

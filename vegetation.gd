@@ -9,12 +9,74 @@ var fern := fern_mesh()
 var stone := rock_mesh()
 var materials: Dictionary[Vector2i, ShaderMaterial] = {}
 var wind := Vector2(0.45, 0.13)
+var bark := ShaderMaterial.new()
+var pine_sprays := spray_mesh(true)
+var oak_sprays := spray_mesh(false)
+var reach := 34.0 if OS.has_feature("mobile") or OS.has_feature("android") else 60.0
+
+func _init() -> void:
+	bark.shader = preload("res://forest_assets/bark.gdshader")
+	bark.set_shader_parameter("bark", preload("res://forest_assets/bark.jpg"))
+	for mesh in [pine_sprays, oak_sprays]:
+		var mat := ShaderMaterial.new()
+		mat.shader = preload("res://forest_assets/sprays.gdshader")
+		mat.set_shader_parameter("reach", reach)
+		if mesh == pine_sprays:
+			mat.set_shader_parameter("foliage", preload("res://forest_assets/pine.png"))
+			mat.set_shader_parameter("tint", Vector3(0.54, 0.78, 0.76))
+		else:
+			mat.set_shader_parameter("foliage", preload("res://forest_assets/oak.png"))
+		mesh.surface_set_material(0, mat)
+
+# Each spray starts inside the opaque crown and grows out along a bough.
+func spray_mesh(pine: bool) -> ArrayMesh:
+	var mesh := surface()
+	for i in range(16):
+		var heading := radial(i * 2.39996)
+		var side := heading.cross(Vector3.UP)
+		var root := heading * 0.08
+		var tip := heading * (1.12 if pine else 0.65)
+		if pine:
+			root.y = 0.24
+			tip.y = -0.33 + 0.18 * sin(i * 1.73)
+		else:
+			root.y = -0.13
+			tip.y = 0.04 + 0.52 * sin(i * 1.73)
+		var wing := side.rotated((tip - root).normalized(), sin(i * 2.1) * 0.82) * (0.52 if pine else 0.37)
+		for uv in [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.ZERO, Vector2.ONE, Vector2.DOWN]:
+			mesh.set_normal((heading + Vector3.UP).normalized())
+			mesh.set_uv(uv)
+			mesh.add_vertex(tip.lerp(root, uv.y) + wing * (uv.x * 2.0 - 1.0))
+	return mesh.commit()
+
+func add_sprays(parent: Node3D, transforms: Array, pine: bool) -> void:
+	# Spatial buckets keep the starter forest from drawing every leaf at once.
+	var groups := {}
+	for pose: Transform3D in transforms:
+		var key := Vector2i(floori(pose.origin.x / 52.0), floori(pose.origin.z / 52.0))
+		if not groups.has(key):
+			groups[key] = []
+		groups[key].append(pose)
+	for group: Array in groups.values():
+		var batch := MultiMesh.new()
+		batch.transform_format = MultiMesh.TRANSFORM_3D
+		batch.mesh = pine_sprays if pine else oak_sprays
+		batch.instance_count = group.size()
+		for i in range(group.size()):
+			batch.set_instance_transform(i, group[i])
+		var detail := MultiMeshInstance3D.new()
+		detail.multimesh = batch
+		detail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		detail.visibility_range_end = reach + 42.0
+		parent.add_child(detail)
 
 func set_wind(breeze: Vector3) -> void:
 	var velocity := Vector2(breeze.x, breeze.z)
 	if wind.distance_squared_to(velocity) < 0.0064:
 		return
 	wind = velocity
+	for mesh in [pine_sprays, oak_sprays]:
+		mesh.surface_get_material(0).set_shader_parameter("wind", wind)
 	for material in materials.values():
 		material.set_shader_parameter("wind", wind)
 
@@ -25,6 +87,7 @@ func material_for(color: Color, strength: float) -> ShaderMaterial:
 		material.shader = Canopy
 		material.set_shader_parameter("leaf_tint", color)
 		material.set_shader_parameter("wind_strength", strength)
+		material.set_shader_parameter("detail_range", reach if strength >= 0.11 else 0.0)
 		material.set_shader_parameter("wind", wind)
 		materials[key] = material
 	return materials[key]

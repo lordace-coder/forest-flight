@@ -1,0 +1,13 @@
+[gd_resource type="ImageTexture" load_steps=2 format=3]
+
+[sub_resource type="Image" id="Image_ground"]
+data = {
+"data": PackedByteArray(88, 128, 69, 255, 83, 125, 67, 255, 92, 134, 65, 255, 101, 140, 74, 255, 91, 132, 69, 255),
+"format": "RGBA8",
+"height": 2,
+"mipmaps": true,
+"width": 2
+}
+
+[resource]
+image = SubResource("Image_ground")

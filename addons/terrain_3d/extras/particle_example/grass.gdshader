@@ -15,8 +15,7 @@ void vertex() {
 	data[2] = (VERTEX.y + 0.55);
 	data[2] *= data[2]; // make non-linear
 
-	// Ribbon used as a grass mesh.. so pinch the top.
-	VERTEX.xz *= (1.0 - data[2]);
+	// Blade clusters are already tapered.
 
 	// Brighten tips
 	COLOR = mix(COLOR, vec4(1.0), smoothstep(0.9, 1.0, data[2]));
@@ -54,7 +53,7 @@ void vertex() {
 
 void fragment() {
 	// Hard coded color
-	ALBEDO = vec3(0.20, 0.22, 0.05) * (data[2] * 0.5 + 0.5);
+	ALBEDO = mix(vec3(0.038, 0.091, 0.018), vec3(0.23, 0.32, 0.068), data[2]);
 	ALBEDO.rg *= (data.rg * 0.3 + 0.9);
 	ALBEDO *= pow(COLOR.rgb, vec3(2.2));
 	ALBEDO = clamp(ALBEDO, vec3(0.), vec3(1.));
@@ -63,7 +62,7 @@ void fragment() {
 	ROUGHNESS = 1. - spec_rough;
 	SPECULAR = clamp(spec_rough * 0.25, 0., .15);
 
-	BACKLIGHT = vec3(0.33);
+	BACKLIGHT = ALBEDO * 0.38;
 	#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	ALBEDO = pow(ALBEDO, vec3(0.4));
 	#endif

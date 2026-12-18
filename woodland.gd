@@ -8,7 +8,7 @@ const Terrain = preload("res://terrain_stream.gd")
 const HOME := Vector3(0, 2.3, 11)
 const COVER := Vector3(-4, 2.3, -73)
 const BLOOM := Vector3(29.5, 1.4, -105)
-const NEW_NEST := Vector3(37, 2.1, -119)
+const NEW_NEST := Vector3(42, 2.1, -119)
 const RINGS := [Vector3(0, 4, -6), Vector3(6, 6.1, -21), Vector3(-3, 6.5, -38)]
 const PONDS := [Vector3(-30, -31, 10.0), Vector3(73, -131, 17.5), Vector3(-229, 34, 22.0), Vector3(254, -293, 26.0)]
 
@@ -56,8 +56,8 @@ func build() -> void:
 	make_river()
 	for pond in PONDS:
 		make_pond(pond)
-	make_trees()
 	make_branching_trees()
+	make_trees()
 	make_meadow()
 	make_nest(HOME)
 	make_nest(NEW_NEST)
@@ -147,6 +147,13 @@ func shore_gap(at: Vector3) -> float:
 
 func water_at(at: Vector3) -> bool:
 	return shore_gap(at) <= -0.08
+
+func bed_height(at: Vector3) -> float:
+	for pond in PONDS:
+		var radius := Vector2(at.x - pond.x, at.z - pond.y).length()
+		if radius <= pond.z:
+			return lerpf(-3.0, -0.14, radius / (pond.z + 0.38))
+	return -2.95
 
 func current_at(at: Vector3) -> Vector3:
 	if absf(at.x - river_center(at.z)) >= 4.0:
@@ -251,6 +258,12 @@ func make_pond(pond: Vector3) -> void:
 		else:
 			(patch.material_override as StandardMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED
 
+func blocks_landing(point: Vector3) -> bool:
+	for site in perches:
+		if absf(site.x - point.x) < 1.3 and absf(site.z - point.z) < 1.3:
+			return true
+	return false
+
 func make_trees() -> void:
 	var stems: Array[Transform3D] = []
 	var crowns: Array[Transform3D] = []
@@ -259,7 +272,7 @@ func make_trees() -> void:
 		var point := Vector3(rng.randf_range(-171, 171), 0, rng.randf_range(-240, 48))
 		if shore_gap(point) < 3.5 or (absf(point.x) < 11.5 and point.z > -53) or (absf(point.x + 1) < 9 and point.z < -53 and point.z > -84):
 			continue
-		if near_bloom(point, 4.5) or point.distance_to(NEW_NEST) < 6:
+		if near_bloom(point, 4.5) or point.distance_to(NEW_NEST) < 6 or blocks_landing(point):
 			continue
 		point.y = terrain.height_at(point.x, point.z)
 		var h := rng.randf_range(5.3, 15.9)
@@ -359,6 +372,7 @@ func stick(from: Vector3, to: Vector3, root_radius: float, tip_radius: float, pa
 	trunk.height = from.distance_to(to)
 	trunk.radial_segments = 7
 	var mesh := Model.piece(self if parent == null else parent, trunk, (from + to) * 0.5, Color("685442"))
+	mesh.material_override = foliage.bark
 	mesh.quaternion = Quaternion(Vector3.UP, (to - from).normalized())
 
 func branches_near(at: Vector3) -> PackedVector3Array:
@@ -393,6 +407,8 @@ func batch(mesh: Mesh, transforms: Array, color: Color, wind := 0.0, parent: Nod
 	elif mesh == terrain.broadleaf:
 		mesh = foliage.broadleaf
 	batch_mesh.mesh = mesh
+	if (mesh == foliage.conifer or mesh == foliage.broadleaf) and (parent == null or parent.get_meta("detail", false)):
+		foliage.add_sprays(self if parent == null else parent, transforms, mesh == foliage.conifer)
 	batch_mesh.instance_count = transforms.size()
 	for i in range(transforms.size()):
 		batch_mesh.set_instance_transform(i, transforms[i])
@@ -401,14 +417,15 @@ func batch(mesh: Mesh, transforms: Array, color: Color, wind := 0.0, parent: Nod
 		instance.visibility_range_end = 127.0
 		instance.visibility_range_end_margin = 8.0
 		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	instance.material_override = foliage.material_for(color, wind)
+	instance.material_override = foliage.bark if mesh == terrain.bark else foliage.material_for(color, wind)
 	(self if parent == null else parent).add_child(instance)
 
 func make_nest(at: Vector3) -> void:
 	var nest := Node3D.new()
 	add_child(nest)
 	nest.position = at
-	Model.ellipsoid(nest, Vector3(0, -at.y * 0.53, 0), Vector3(1.9, at.y * 1.11, 1.65), Color("655348"))
+	var support := at.y - ground_at(at) + 0.65
+	Model.ellipsoid(nest, Vector3(0, -support * 0.5, 0), Vector3(1.9, support, 1.65), Color("655348"))
 	Model.ellipsoid(nest, Vector3(0, -0.19, 0), Vector3(2.4, 0.50, 2.24), Color("94754c"))
 	for i in range(18):
 		var angle := TAU * i / 18.0
@@ -470,6 +487,8 @@ func blossom(at: Vector3, color: Color) -> Node3D:
 	shaft.top_radius = 0.54
 	shaft.bottom_radius = 1.1
 	shaft.height = 27.0
+	shaft.cap_top = false
+	shaft.cap_bottom = false
 	shaft.radial_segments = 16
 	var glow := Model.piece(plant, shaft, Vector3(0, 13.4, 0), color)
 	var beam := ShaderMaterial.new()

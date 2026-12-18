@@ -1,5 +1,6 @@
-[gd_scene load_steps=9 format=3]
+[gd_scene load_steps=8 format=3]
 
+[ext_resource type="Texture2D" path="res://valley_floor.tres" id="2_soil"]
 [ext_resource type="Shader" path="res://ground.gdshader" id="1_ground"]
 
 [sub_resource type="FastNoiseLite" id="FastNoiseLite_soil"]
@@ -18,21 +19,9 @@ _shader_parameters = {
 &"soil_noise": SubResource("NoiseTexture2D_soil")
 }
 
-[sub_resource type="Image" id="Image_ground"]
-data = {
-"data": PackedByteArray(88, 128, 69, 255, 83, 125, 67, 255, 92, 134, 65, 255, 101, 140, 74, 255, 91, 132, 69, 255),
-"format": "RGBA8",
-"height": 2,
-"mipmaps": true,
-"width": 2
-}
-
-[sub_resource type="ImageTexture" id="ImageTexture_ground"]
-image = SubResource("Image_ground")
-
 [sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_soil"]
 name = "Valley floor"
-albedo_texture = SubResource("ImageTexture_ground")
+albedo_texture = ExtResource("2_soil")
 
 [sub_resource type="Terrain3DAssets" id="Terrain3DAssets_valley"]
 texture_list = Array[Terrain3DTextureAsset]([SubResource("Terrain3DTextureAsset_soil")])
