@@ -1,4 +1,5 @@
 extends Node3D
+const Diet = preload("res://diet.gd")
 
 const Bird = preload("res://bird.gd")
 const Habitats = preload("res://habitats.gd")
@@ -6,6 +7,8 @@ const Terrain = preload("res://terrain_stream.gd")
 const LAND_HUNTERS := ["fox", "marten", "viper"]
 const BUILD_TRIPS := 4
 const WATCH_RADIUS := 115.0
+const DENSITY := Habitats.WILDLIFE_DENSITY
+const TRAVELER_LIMIT := roundi(5 * DENSITY)
 
 enum Phase { REST, FLY_TO_TWIG, PICK_TWIG, RETURN_TWIG, FLY_TO_FOOD, SEARCH, RETURN_FOOD }
 
@@ -41,6 +44,7 @@ class Territory:
 	var food_clock := 0.0
 	var fled_today := 0.0
 	var predator_kind := ""
+	var hunter_return := 0.0
 	var predator_phase := 0.0
 	var hunt := Hunt.new()
 	var flee_time := 0.0
@@ -66,7 +70,7 @@ class Territory:
 var game: Node3D
 var wanderer: Territory
 var wander_age := 0.0
-var ground_delay := 5.0
+var ground_delay := 5.0 / DENSITY
 var world: Node3D
 var ecology: Node3D
 var living: Dictionary[Vector2i, Territory] = {}
@@ -79,10 +83,11 @@ var threat_name := ""
 var attacker: Node3D
 var attacker_kind := ""
 var travelers: Array[Node3D] = []
-var traveler_clock := 2.0
+var traveler_clock := 2.0 / DENSITY
 var passing_predator: Node3D
 var passing_destination := Vector3.ZERO
-var passing_clock := 6.0
+var passing_clock := 6.0 / DENSITY
+var passing_age := 0.0
 var passing_hunt := Hunt.new()
 var observer_velocity := Vector3.ZERO
 var visible_hunters: Array[Node3D] = []
@@ -134,7 +139,7 @@ func step(delta: float, time: float, observer: Vector3, targetable: bool, veloci
 		colony.root.visible = Vector2(offset.x, offset.z).length() < WATCH_RADIUS
 		if not colony.root.visible:
 			continue
-		if is_instance_valid(colony.predator):
+		if is_instance_valid(colony.predator) and hour >= colony.hunter_return:
 			visible_hunters.append(colony.predator)
 		if colony.has_resident:
 			huntable_birds.append(colony.adult)
@@ -152,7 +157,8 @@ func step(delta: float, time: float, observer: Vector3, targetable: bool, veloci
 		update_fish(colony, time)
 		if colony.has_resident:
 			var before: Vector3 = colony.adult.position
-			update_resident(colony, delta)
+			if not is_mobbing(colony.adult):
+				update_resident(colony, delta)
 			colony.adult.set_meta("velocity", (colony.adult.position - before) / delta)
 			update_brood(colony, delta)
 			if observer.distance_to(colony.adult.position) < 31.0 and colony.adult.visible and hour >= colony.next_song and colony.phase == Phase.REST and colony.flee_time <= 0.0 and not world.night:
@@ -164,6 +170,7 @@ func step(delta: float, time: float, observer: Vector3, targetable: bool, veloci
 	if wanderer != null:
 		update_predator(wanderer, observer, targetable, delta)
 	update_passing_predator(observer, targetable, delta)
+	encounters(delta)
 
 func stream(observer: Vector3) -> void:
 	var key := Vector2i(floori(observer.x / Terrain.TILE), floori(observer.z / Terrain.TILE))
@@ -192,8 +199,8 @@ func find_territory(key: Vector2i, perches: PackedVector3Array) -> Territory:
 		return null
 	var random := RandomNumberGenerator.new()
 	random.seed = hash(Vector3i(key.x, key.y, Terrain.SEED + 91))
-	var has_resident := random.randf() < 0.72
-	var has_predator := random.randf() < 0.52
+	var has_resident := random.randf() < 0.72 * DENSITY
+	var has_predator := random.randf() < 0.52 * DENSITY
 	if not has_resident and not has_predator:
 		return null
 	var center := Vector3(key.x * Terrain.TILE + 56.0, 0, key.y * Terrain.TILE + 56.0)
@@ -258,6 +265,7 @@ func spawn(colony: Territory) -> void:
 	living[colony.key] = colony
 	if not colony.predator_kind.is_empty():
 		make_predator(colony)
+		colony.predator.visible = hour >= colony.hunter_return
 	if colony.predator_kind in LAND_HUNTERS or colony.habitat == Habitats.Kind.BIRCH:
 		make_hare(colony)
 	if not colony.has_resident:
@@ -285,6 +293,7 @@ func spawn(colony: Territory) -> void:
 	if colony.species == "kingfisher":
 		for i in range(3):
 			var fish := Node3D.new()
+			fish.set_meta("species", "fish")
 			root.add_child(fish)
 			Bird.ellipsoid(fish, Vector3.ZERO, Vector3(0.42, 0.26, 0.82), Color("bed8a2"))
 			Bird.ellipsoid(fish, Vector3(0, 0, 0.44), Vector3(0.09, 0.32, 0.31), Color("82b289"))
@@ -523,6 +532,7 @@ func make_hare(colony: Territory) -> void:
 	colony.hare_home = at
 	colony.hare_goal = at
 	var hare := Node3D.new()
+	hare.set_meta("kind", "hare")
 	colony.root.add_child(hare)
 	colony.hare = hare
 	hare.position = at
@@ -572,7 +582,7 @@ func update_wanderer(observer: Vector3, active: bool, delta: float) -> void:
 		if distance > 105.0 or (wander_age > 52.0 and distance > 24.0):
 			wanderer.root.queue_free()
 			wanderer = null
-			ground_delay = randf_range(2.5, 6.0)
+			ground_delay = Habitats.next_visit(wander_age, randf_range(2.5, 6.0))
 		else:
 			visible_hunters.append(wanderer.predator)
 		return
@@ -641,6 +651,9 @@ func make_predator(colony: Territory) -> void:
 func update_predator(colony: Territory, observer: Vector3, targetable: bool, delta: float) -> void:
 	if not is_instance_valid(colony.predator):
 		return
+	colony.predator.visible = hour >= colony.hunter_return
+	if not colony.predator.visible:
+		return
 	var ground := colony.predator_kind in LAND_HUNTERS
 	var asleep: bool = not ground and (world.night != (colony.predator_kind == "owl"))
 	var predator := colony.predator
@@ -675,6 +688,11 @@ func update_predator(colony: Territory, observer: Vector3, targetable: bool, del
 	hunt_step(predator, colony.predator_kind, hunt, hunt.waypoint, true, observer, targetable, delta)
 
 func hunt_step(predator: Node3D, kind: String, hunt: Hunt, patrol: Vector3, active: bool, observer: Vector3, targetable: bool, delta: float) -> void:
+	if diverted(predator, delta):
+		hunt.mode = HuntMode.PATROL
+		hunt.player = false
+		hunt.quarry = null
+		return
 	var ground := kind in LAND_HUNTERS
 	var speed := 3.75 if ground else (7.6 if kind == "owl" else (13.5 if predator == passing_predator else 9.0))
 	var chase_speed := 30.5
@@ -770,10 +788,10 @@ func choose_quarry(predator: Node3D, kind: String, hunt: Hunt, observer: Vector3
 		best = observer.distance_to(predator.position) * (0.32 if predator == passing_predator else 0.72)
 		hunt.player = true
 	for bird in huntable_birds:
-		if not is_instance_valid(bird) or not bird.is_visible_in_tree() or bird.is_queued_for_deletion():
+		if not is_instance_valid(bird) or not bird.is_visible_in_tree() or bird.is_queued_for_deletion() or is_mobbing(bird):
 			continue
 		var distance := predator.position.distance_to(bird.position)
-		if distance < best and can_track(predator, kind, bird.position, false):
+		if distance < best and Diet.can_hunt(kind, bird) and can_track(predator, kind, bird.position, false):
 			best = distance
 			hunt.player = false
 			hunt.quarry = bird
@@ -813,6 +831,49 @@ func start_search(hunt: Hunt) -> void:
 	hunt.mode = HuntMode.SEARCH
 	hunt.timer = 1.65
 
+func prey_for(kind: String) -> Array:
+	var choices: Array = huntable_birds.duplicate()
+	if kind in ["eagle", "kestrel", "harrier", "owl"]:
+		for hunter in visible_hunters:
+			if hunter != game.player and is_instance_valid(hunter) and Diet.can_hunt(kind, hunter):
+				choices.append(hunter)
+	if kind == "eagle":
+		choices.append_array(ecology.fish)
+		choices.append_array(game.foraging.fish)
+		for colony in living.values():
+			choices.append_array(colony.fish)
+	return choices
+
+func capture(animal: Node3D) -> bool:
+	if not is_instance_valid(animal) or not animal.is_visible_in_tree() or animal.is_queued_for_deletion():
+		return false
+	if Diet.kind(animal) == "fish":
+		ecology.catch_fish(animal, game.elapsed)
+		return true
+	if animal in huntable_birds or animal in ecology.flock:
+		return catch_prey(animal)
+	if animal == passing_predator:
+		passing_clock = Habitats.next_visit(passing_age, 7.0)
+		passing_predator = null
+		game.family.craft.raid_warning = false
+		animal.queue_free()
+	elif wanderer != null and animal == wanderer.predator:
+		ground_delay = Habitats.next_visit(wander_age, 5.0)
+		wanderer.root.queue_free()
+		wanderer = null
+	else:
+		for colony in living.values():
+			if colony.predator == animal:
+				colony.hunter_return = hour + 54.0
+				colony.hunt = Hunt.new()
+				animal.hide()
+				visible_hunters.erase(animal)
+				return true
+		return false
+	visible_hunters.erase(animal)
+	animal.hide()
+	return true
+
 func catch_prey(bird: Node3D) -> bool:
 	if not is_instance_valid(bird) or not bird.is_visible_in_tree() or bird.is_queued_for_deletion():
 		return false
@@ -844,7 +905,8 @@ func take_quarry(predator: Node3D, kind: String, hunt: Hunt) -> void:
 		attacker = predator
 		attacker_kind = kind
 	else:
-		catch_prey(hunt.quarry)
+		if catch_prey(hunt.quarry):
+			award_kill(predator)
 	start_search(hunt)
 	hunt.mode = HuntMode.RECOVER
 	hunt.timer = randf_range(3.0, 4.1) if hit_player else randf_range(10.0, 18.0)
@@ -944,7 +1006,7 @@ func update_passing_predator(observer: Vector3, targetable: bool, delta: float) 
 		passing_clock -= delta
 		if passing_clock > 0.0:
 			return
-		passing_clock = randf_range(4.5, 9.0)
+		passing_age = 0.0
 		passing_lifetime = randf_range(14.0, 19.0)
 		passing_hunt = Hunt.new()
 		var heading := Vector3(observer_velocity.x, 0.0, observer_velocity.z)
@@ -955,18 +1017,24 @@ func update_passing_predator(observer: Vector3, targetable: bool, delta: float) 
 		passing_destination = observer - direction * 75.0 + direction.cross(Vector3.UP) * randf_range(-13.0, 13.0)
 		start.y = maxf(world.ground_at(start) + 10.0, observer.y + randf_range(3.0, 10.0))
 		passing_destination.y = maxf(world.ground_at(passing_destination) + 8.0, observer.y)
-		var owl: bool = world.night
-		passing_predator = new_bird(self, "owl" if owl else "hawk", start, 1.55)
-		passing_predator.set_meta("kind", "owl" if owl else "goshawk")
+		# Visitors keep species absent from this session's smaller flock discoverable.
+		var visitor: String = "owl" if world.night else ["hawk", "goshawk", "kestrel", "eagle", "falcon", "harrier"].pick_random()
+		passing_predator = new_bird(self, visitor, start, 1.55)
+		passing_predator.set_meta("kind", "goshawk" if visitor == "hawk" else visitor)
 		passing_predator.rotation.y = atan2(direction.x, direction.z)
 		return
 	var predator := passing_predator
+	passing_age += delta
 	passing_lifetime -= delta
 	if passing_lifetime <= 0.0 or predator.position.distance_to(observer) > 150.0 or predator.position.distance_to(passing_destination) < 1.0:
+		passing_clock = Habitats.next_visit(passing_age, randf_range(4.5, 9.0))
+		game.family.craft.raid_warning = false
 		predator.queue_free()
 		passing_predator = null
 		return
 	var kind: String = predator.get_meta("kind", "goshawk")
+	if float(predator.get_meta("retreat_until", 0.0)) <= hour and raid(predator, delta):
+		return
 	hunt_step(predator, kind, passing_hunt, passing_destination, passing_lifetime > 2.0, observer, targetable, delta)
 	if passing_hunt.mode == HuntMode.RECOVER and attacker != predator and passing_hunt.timer > 6.0:
 		passing_lifetime = minf(passing_lifetime, 4.0)
@@ -974,6 +1042,8 @@ func update_passing_predator(observer: Vector3, targetable: bool, delta: float) 
 func update_travelers(observer: Vector3, active: bool, delta: float) -> void:
 	for i in range(travelers.size() - 1, -1, -1):
 		var bird := travelers[i]
+		if is_mobbing(bird):
+			continue
 		var to: Vector3 = bird.get_meta("destination")
 		if bird.position.distance_to(observer) > 147.0 or bird.position.distance_to(to) < 0.30:
 			travelers.remove_at(i)
@@ -1004,9 +1074,9 @@ func update_travelers(observer: Vector3, active: bool, delta: float) -> void:
 	if not active or world.night:
 		return
 	traveler_clock -= delta
-	if traveler_clock > 0.0 or travelers.size() >= 5:
+	if traveler_clock > 0.0 or travelers.size() >= TRAVELER_LIMIT:
 		return
-	traveler_clock = randf_range(3.0, 7.5)
+	traveler_clock = randf_range(3.0, 7.5) / DENSITY
 	var direction := Vector3.FORWARD.rotated(Vector3.UP, randf_range(0.0, TAU))
 	var start := observer + direction * randf_range(33.0, 58.0)
 	var finish := observer - direction * 61.0 + direction.cross(Vector3.UP) * 12.0
@@ -1015,8 +1085,8 @@ func update_travelers(observer: Vector3, active: bool, delta: float) -> void:
 	var region: Habitats.Kind = world.terrain.habitat_at(observer)
 	var kind := Habitats.species_for(region, region == Habitats.Kind.WILLOW)
 	if randf() < 0.43:
-		kind = ["sparrow", "kingfisher", "thrush", "woodpecker"].pick_random()
-	var count := mini(5 - travelers.size(), randi_range(1, 3) if kind in ["sparrow", "thrush"] else 1)
+		kind = ["sparrow", "kingfisher", "thrush", "woodpecker", "jay", "finch", "swallow", "swift", "dove", "magpie", "oriole", "raven"].pick_random()
+	var count := mini(TRAVELER_LIMIT - travelers.size(), randi_range(1, 3) if kind in ["sparrow", "thrush"] else 1)
 	for i in range(count):
 		var spacing := direction.cross(Vector3.UP) * (i * 1.35) + direction * absf(i * 1.7)
 		var bird := new_bird(self, kind, start + spacing, randf_range(0.73, 0.93))
@@ -1096,6 +1166,206 @@ func adopt_fledgling(chick: Node3D, origin: Vector3) -> void:
 	chick.set_meta("destination", destination)
 	chick.set_meta("speed", 8.3)
 	travelers.append(chick)
+
+# Only existing visitors can raid. A warning gives either parent time to respond.
+var raid_after := 0.0
+var raid_time := 0.0
+var mob_after := 0.0
+var next_mob_scan := 0.0
+var mobbers: Array[Node3D] = []
+var mob_target: Node3D
+var mob_time := 0.0
+var next_contest := 0.0
+
+func defend_nest() -> void:
+	var home: Vector3 = game.family.home
+	if game.player.position.distance_to(home) > 10.0:
+		game.show_message("Fly within 10 m of the nest and call to repel the raider.")
+		return
+	game.chirp(1460.0, 0.26)
+	repel_raid("Your alarm call drove the raider away.")
+
+func repel_raid(message: String) -> void:
+	game.family.craft.raid_warning = false
+	raid_after = maxf(raid_after, hour + 40.0)
+	if is_instance_valid(passing_predator):
+		drive_off(passing_predator, game.family.home)
+	game.show_message(message)
+
+func drive_off(predator: Node3D, origin: Vector3) -> void:
+	var away := (predator.position - origin).normalized()
+	if away.length_squared() < 0.1:
+		away = Vector3.RIGHT
+	predator.set_meta("retreat", predator.position + away * 32.0 + Vector3.UP * 8.0)
+	predator.set_meta("retreat_until", hour + 3.2)
+
+func raid(predator: Node3D, delta: float) -> bool:
+	var f = game.family
+	var craft = f.craft
+	if not f.home.is_finite() or (game.clutch.is_empty() and game.chicks.is_empty()) or f.chicks_ready:
+		craft.raid_warning = false
+		return false
+	if not craft.raid_warning:
+		if hour < raid_after or game.player.position.distance_to(f.home) > 58.0 or predator.position.distance_to(f.home) > 51.0 or passing_hunt.mode != HuntMode.PATROL:
+			return false
+		raid_after = hour + (95.0 if craft.lining.has("leaf") else 48.0)
+		craft.raid_warning = true
+		raid_time = 0.0
+		game.show_message("Nest raid! Get within 10 m and call or tap Guard.")
+	raid_time += delta
+	ecology.move_bird(predator, f.home + Vector3.UP * 0.55, 9.0, delta)
+	if predator.position.distance_to(f.home) > 1.6:
+		return true
+	if is_instance_valid(game.mate) and game.mate.position.distance_to(f.home) < 2.4 and craft.damage == 0:
+		repel_raid("Your mate defended the nest.")
+		return true
+	if raid_time < (8.0 if craft.lining.has("stick") else 5.0):
+		return true
+	if not game.clutch.is_empty():
+		game.clutch.pop_back().queue_free()
+	else:
+		var chick: Node3D = game.chicks.back()
+		if chick.position.distance_to(f.home) > 2.0:
+			repel_raid("The chick flew clear.")
+			return true
+		game.chicks.pop_back().queue_free()
+	if game.clutch.is_empty() and game.chicks.is_empty():
+		game.eggs_laid = false
+		f.gathered = 2
+		f.incubation = 0.0
+	repel_raid("The raider took one of your brood. Reinforce the nest with sticks.")
+	award_kill(predator)
+	return true
+
+func award_kill(predator: Node3D) -> void:
+	if predator.has_node("Catch") or predator == game.player:
+		return
+	var meal: Node3D = game.draw_food(predator, Vector3(0,0.09,-0.96), "meat")
+	meal.name = "Catch"
+	predator.set_meta("meal_until", hour + 7.0)
+
+func drop_catch(owner: Node3D) -> void:
+	var meal := owner.get_node_or_null("Catch")
+	if is_instance_valid(meal):
+		owner.remove_child(meal)
+		meal.queue_free()
+
+func raid_or_steal() -> bool:
+	if not game.carried_food.is_empty() or not (game.is_raptor() or game.species in ["jay","magpie","raven"]):
+		return false
+	for hunter in visible_hunters:
+		if is_instance_valid(hunter) and hunter.visible and hunter.has_node("Catch") and hour < float(hunter.get_meta("meal_until",0.0)) and hunter.position.distance_to(game.player.position) < 2.7:
+			drop_catch(hunter)
+			game.carry_food("meat")
+			game.show_message("Snatched the catch! Fly clear.")
+			return true
+	for colony in living.values():
+		if not is_instance_valid(colony.brood) or not colony.brood.is_visible_in_tree() or colony.brood.position.distance_to(game.player.position) > 1.8:
+			continue
+		if colony.adult.visible and colony.adult.position.distance_to(colony.nest_at) < 4.0:
+			game.take_predator_hit(12.0, colony.species)
+			game.motion = Vector3.UP * 4.0
+			game.show_message("The parent drove you off the nest.")
+			return true
+		colony.brood.queue_free()
+		colony.brood = null
+		colony.brood_departed = true
+		game.carry_food("meat")
+		game.show_message("Raided an unguarded nest.")
+		return true
+	return false
+
+func is_mobbing(bird: Node3D) -> bool:
+	return is_instance_valid(mob_target) and bird in mobbers
+
+func encounters(delta: float) -> void:
+	if hour >= next_contest:
+		next_contest = hour + 0.32
+		for holder in visible_hunters:
+			if not is_instance_valid(holder) or not holder.has_node("Catch"):
+				continue
+			if hour >= float(holder.get_meta("meal_until", 0.0)):
+				drop_catch(holder)
+				continue
+			for rival in visible_hunters:
+				if rival == holder or not is_instance_valid(rival) or rival == game.player or rival.has_node("Catch") or rival.get_meta("roosting",false) or Diet.kind(rival) in LAND_HUNTERS:
+					continue
+				if float(rival.get_meta("retreat_until",0.0)) > hour:
+					continue
+				var gap := rival.position.distance_to(holder.position)
+				if gap < 2.2:
+					drop_catch(holder)
+					award_kill(rival)
+					drive_off(holder, rival.position)
+					if game.player.position.distance_to(holder.position) < 25:
+						game.show_message("A rival stole the catch!")
+					break
+				if gap < 17.0:
+					rival.set_meta("contest", holder.position)
+					rival.set_meta("contest_until", hour + 0.4)
+					break
+	if not is_instance_valid(mob_target) or not mob_target.is_visible_in_tree():
+		mobbers.clear()
+		mob_target = null
+	if mob_target == null and hour >= mob_after and hour >= next_mob_scan and not world.night:
+		next_mob_scan = hour + 0.45
+		for hunter in visible_hunters:
+			if not is_instance_valid(hunter) or hunter == game.player or not hunter.visible or hunter.get_meta("roosting",false) or float(hunter.get_meta("retreat_until",0.0)) > hour:
+				continue
+			mobbers.clear()
+			for bird in huntable_birds:
+				if not is_instance_valid(bird) or not bird.visible or bird == game.mate or bird == game.courtship or not bird.has_method("pose"):
+					continue
+				if bird.position.distance_to(hunter.position) < 15.0:
+					mobbers.append(bird)
+					if mobbers.size() >= 3:
+						break
+			if mobbers.size() >= 2:
+				mob_target = hunter
+				mob_time = 0.0
+				break
+	if not is_instance_valid(mob_target):
+		return
+	mob_time += delta
+	var close := 0
+	for i in range(mobbers.size()):
+		var bird := mobbers[i]
+		if not is_instance_valid(bird) or not bird.is_visible_in_tree() or bird.is_queued_for_deletion():
+			continue
+		var angle := hour * 4.1 + i * TAU / mobbers.size()
+		var goal := mob_target.position + Vector3(cos(angle)*1.8, 1.4 + sin(angle)*0.7, sin(angle)*1.8)
+		ecology.move_bird(bird, goal, 18.0, delta)
+		if bird.position.distance_to(mob_target.position) < 4.0:
+			close += 1
+	if close >= 2 and mob_time > 1.1:
+		drive_off(mob_target, mobbers_origin())
+		if mob_target == passing_predator:
+			game.family.craft.raid_warning = false
+		if game.player.position.distance_to(mob_target.position) < 36:
+			game.show_message("A flock drove the hunter away!")
+	elif mob_time < 3.2:
+		return
+	mob_target = null
+	mobbers.clear()
+	mob_after = hour + 20.0
+
+func mobbers_origin() -> Vector3:
+	for bird in mobbers:
+		if is_instance_valid(bird):
+			return bird.position
+	return game.player.position
+
+func diverted(predator: Node3D, delta: float) -> bool:
+	var fleeing := hour < float(predator.get_meta("retreat_until", 0.0))
+	if not fleeing and hour >= float(predator.get_meta("contest_until", 0.0)):
+		return false
+	var goal: Vector3 = predator.get_meta("retreat" if fleeing else "contest")
+	if Diet.kind(predator) in LAND_HUNTERS:
+		move_ground_hunter(predator, goal, 8.0, delta)
+	else:
+		goal.y = maxf(goal.y, world.ground_at(goal) + 0.55)
+		ecology.move_bird(predator, goal, 16.0, delta)
+	return true
 
 func song_wave(pitch: float, length: float) -> AudioStreamWAV:
 	const RATE := 22050

@@ -147,6 +147,9 @@ func pointer(id: int, at: Vector2, pressed: bool) -> void:
 		if (shows_touch_controls() and at.distance_to(Vector2(1238, 43)) < 31.0) or RESUME_RECT.has_point(at):
 			pause_game()
 		return
+	if game.life != 0 and Rect2(20, 350, 200, 42).has_point(at):
+		game.family.craft.act()
+		return
 	if game.life != 0 and Rect2(20, 263, 200, 46).has_point(at):
 		game.activities.toggle_course()
 		return
@@ -345,6 +348,8 @@ func _draw() -> void:
 			note = "Spotting  %d%%" % roundi(trial.focus / 1.1 * 100)
 		panel(Rect2(20, 313, 200, 32), 12)
 		words(note + "   ·   Wind %d" % roundi(game.weather.wind.length()), Vector2(120, 334), 13, PALE, true)
+		panel(Rect2(20, 350, 200, 42), 14)
+		words(("" if shows_touch_controls() else "N · ") + game.family.craft.label(), Vector2(120, 376), 13, GOLD, true)
 	if game.is_raptor() and game.respawn_timer <= 0.0:
 		draw_hunt_target()
 	if shows_touch_controls():
@@ -428,7 +433,7 @@ func draw_control_guide() -> void:
 	for i in range(keyboard.size()):
 		words(keyboard[i], Vector2(392, 263 + i * 29), 13, IVORY)
 		words(touch[i], Vector2(650, 263 + i * 29), 13, IVORY)
-	words("Hold Flap to climb. Release at speed to glide.", Vector2(640, 551), 15, PALE, true)
+	words("N / Nest    Choose a branch, gather, build or guard.    E / Interact    Raid or steal.", Vector2(640, 551), 14, PALE, true)
 
 func map_projection(at: Vector3) -> Vector2:
 	return WORLD_MAP_RECT.get_center() + Vector2(at.x / WORLD_EXTENT * WORLD_MAP_RECT.size.x, at.z / WORLD_EXTENT * WORLD_MAP_RECT.size.y)
@@ -458,6 +463,10 @@ func draw_world_map() -> void:
 			draw_circle(point, 13, GOLD, false, 2.0, true)
 		words(label, label_at, 16, GOLD if tracking else (PALE if marker.unlocked else IVORY), true)
 	var player := map_projection(game.player.position)
+	if game.family.home.is_finite():
+		var home := map_projection(game.family.home)
+		draw_circle(home, 8.0, GOLD, false, 3.0)
+		words("Nest", home + Vector2(0,-12), 14, GOLD, true)
 	if has_mate():
 		var mate := map_projection(game.mate.position)
 		draw_mate_marker(mate, player, 22.0)
@@ -494,7 +503,8 @@ func draw_hunt_target() -> void:
 		draw_arc(point, radius, angle - 0.45, angle + 0.45, 8, Color("182b26"), 5.0, true)
 		draw_arc(point, radius, angle - 0.45, angle + 0.45, 8, color, 2.3, true)
 	var distance: float = game.player.position.distance_to(prey.global_position)
-	words("STRIKE" if ready else "%d m" % ceili(distance), point - Vector2(0, radius + 5), 15, color, true)
+	var prey_name := preload("res://diet.gd").kind(prey).capitalize()
+	words(prey_name + (" · STRIKE" if ready else " · %d m" % ceili(distance)), point - Vector2(0, radius + 5), 15, color, true)
 
 func draw_bloom_marker(at: Vector2, unlocked: bool, size: float) -> void:
 	if unlocked:
@@ -630,6 +640,10 @@ func draw_map() -> void:
 	draw_colored_polygon(PackedVector2Array([MAP + direction * 14, MAP - direction * 10 + tangent * 10, MAP - direction * 5, MAP - direction * 10 - tangent * 10]), IVORY)
 	draw_arc(MAP, 87, 0, TAU, 72, Color("e6edc8"), 2.0, true)
 
+	if game.family.home.is_finite():
+		var home: Vector3 = game.family.home - player
+		var pin := MAP + Vector2(home.x,home.z).limit_length(70.0 / map_scale) * map_scale
+		draw_circle(pin, 6.0, GOLD, false, 2.5)
 	if has_mate():
 		var offset: Vector3 = game.mate.position - player
 		var point := MAP + (Vector2(offset.x, offset.z) * map_scale).limit_length(73.0)

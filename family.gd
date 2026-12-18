@@ -5,6 +5,7 @@ const Bird = preload("res://bird.gd")
 enum Task { REST, GATHER, RETURN_TWIG, SCOUT, RETURN_FOOD, INCUBATE }
 
 var game: Node3D
+var craft := preload("res://nest_craft.gd").new()
 var home := Vector3.INF
 var task := Task.REST
 var rest_time := 0.0
@@ -23,8 +24,10 @@ var payload_kind := ""
 
 func setup(owner: Node3D) -> void:
 	game = owner
+	craft.game = owner
 
 func reset() -> void:
+	craft.reset()
 	lose_mate()
 	home = Vector3.INF
 	task = Task.REST
@@ -46,14 +49,20 @@ func pick_site(at: Vector3) -> void:
 	site_visual = Node3D.new()
 	game.world.add_child(site_visual)
 	site_visual.position = home
-	if game.player_sex == "Female":
-		for i in range(3):
-			place_twig()
-		lay_eggs()
-		game.show_message("You laid eggs. Return to the nest to brood while your mate forages.")
-	else:
-		task = Task.GATHER
-		game.show_message("Nest site chosen. Your mate will gather twigs and lay the eggs.")
+	task = Task.GATHER
+	game.show_message("Gather sticks by tree trunks with Nest (N). Your mate helps after bonding.")
+
+func finish_nest() -> void:
+	if gathered < 3 or game.eggs_laid or not is_instance_valid(game.mate) or game.mate_bond < 2:
+		return
+	if task == Task.RETURN_TWIG:
+		clear_payload()
+	if is_instance_valid(twig_supply):
+		twig_supply.queue_free()
+	twig_supply = null
+	task = Task.REST
+	lay_eggs()
+	game.show_message("Nest complete. Two eggs to incubate!")
 
 func request_meal() -> void:
 	if not is_instance_valid(game.mate) or game.player_sex != "Female":
@@ -117,6 +126,9 @@ func clear_patch(patch: Node3D) -> void:
 		patch.queue_free()
 
 func step(delta: float) -> void:
+	craft.step(delta)
+	if home.is_finite():
+		finish_nest()
 	if is_instance_valid(game.mate):
 		var mate: Node3D = game.mate
 		var before := mate.position
@@ -167,7 +179,7 @@ func move_mate(delta: float) -> void:
 	if not meal_pending and game.world.night != (game.species == "owl") and task not in [Task.RETURN_TWIG, Task.RETURN_FOOD]:
 		move_companion(mate, at_nest, 6.1, delta)
 		return
-	if nestkeeper and not game.eggs_laid:
+	if not game.eggs_laid and not meal_pending and home.is_finite():
 		var patch := foraging_spot(anchor, gathered)
 		if task != Task.RETURN_TWIG:
 			if not is_instance_valid(twig_supply) or twig_supply.is_queued_for_deletion():
@@ -181,9 +193,7 @@ func move_mate(delta: float) -> void:
 			clear_payload()
 			place_twig()
 			task = Task.GATHER
-			if gathered >= 3:
-				lay_eggs()
-				game.show_message("Your mate built the nest and is incubating two eggs.")
+			finish_nest()
 		return
 	if nestkeeper and not game.clutch.is_empty():
 		task = Task.INCUBATE
@@ -213,9 +223,13 @@ func move_mate(delta: float) -> void:
 					task = Task.REST
 					rest_time = randf_range(1.0, 2.5)
 					return
-				if move_companion(mate, food.position, 16.5, delta):
-					if game.wildlife.catch_prey(food):
-						set_payload("meat")
+				var fish := preload("res://diet.gd").kind(food) == "fish"
+				var aim := food.position
+				if fish:
+					aim.y = 0.12
+				if move_companion(mate, aim, 16.5, delta):
+					if game.wildlife.capture(food):
+						set_payload("fish" if fish else "meat")
 						task = Task.RETURN_FOOD
 					food = null
 					hunt_time = 0.0
@@ -275,10 +289,10 @@ func select_food(anchor: Vector3, sequence: int) -> Node3D:
 	if game.is_raptor():
 		var prey: Node3D
 		var reach := 35.0
-		for candidate: Node3D in game.wildlife.huntable_birds:
+		for candidate: Node3D in game.wildlife.prey_for(game.species):
 			if not is_instance_valid(candidate) or candidate.is_queued_for_deletion() or not candidate.is_visible_in_tree():
 				continue
-			if candidate == game.mate or candidate.get_meta("species", "") == game.species:
+			if candidate == game.mate or candidate in game.chicks or not preload("res://diet.gd").can_hunt(game.species, candidate):
 				continue
 			var gap := candidate.position.distance_to(anchor)
 			if gap < reach:
@@ -330,11 +344,17 @@ func clear_payload() -> void:
 	in_beak = null
 
 func place_twig() -> void:
+	if not site_visual.has_node("Rim"):
+		var rim := Node3D.new()
+		rim.name = "Rim"
+		site_visual.add_child(rim)
+		Bird.ellipsoid(site_visual, Vector3(0,-0.12,0), Vector3(0.94,0.23,0.86), Color("705039"))
 	var angle := gathered * TAU / 3.0
-	for i in range(3):
-		var bearing := angle + i * 0.58
-		var twig := Bird.ellipsoid(site_visual, Vector3(cos(bearing) * 0.38, -0.07 + i * 0.015, sin(bearing) * 0.38), Vector3(0.74, 0.11, 0.13), Color("9b784e"))
+	for i in range(7):
+		var bearing := angle + i * 0.31
+		var twig := Bird.ellipsoid(site_visual.get_node("Rim"), Vector3(cos(bearing) * 0.44, 0.02 + i * 0.009, sin(bearing) * 0.44), Vector3(0.55, 0.085, 0.095), Color("9b784e") if i % 2 else Color("795238"))
 		twig.rotation.y = PI / 2.0 - bearing
+		twig.rotation.z = 0.17 if i % 2 else -0.14
 	gathered += 1
 
 func lay_eggs() -> void:
@@ -350,7 +370,8 @@ func update_incubation(delta: float) -> void:
 		return
 	var other_parent: bool = game.player_sex == "Male" and is_instance_valid(game.mate) and game.mate_bond >= 2
 	var sitting: bool = (game.mate.position.distance_to(home) < 2.0) if other_parent else (game.player.position.distance_to(home) < 2.3 and game.motion.length() < 1.2)
-	incubation += delta * (1.0 if sitting else 0.18)
+	var warmth := 1.4 if craft.lining.has("feather") else 1.0
+	incubation += delta * (1.0 if sitting else 0.18) * warmth * (0.5 if craft.damage else 1.0)
 	if incubation < 12.0:
 		return
 	for egg: Node3D in game.clutch:
@@ -448,7 +469,7 @@ func update_chicks(delta: float) -> void:
 				chick.set_meta("prey", prey)
 			if is_instance_valid(prey) and move_companion(chick, prey.position + Vector3.UP * 0.18, 7.1, delta):
 				if game.is_raptor():
-					game.wildlife.catch_prey(prey)
+					game.wildlife.capture(prey)
 				else:
 					consume_patch(prey, prey.get_meta("family_food", "fish"))
 				chick.remove_meta("prey")

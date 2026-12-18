@@ -2,6 +2,12 @@ extends RefCounted
 
 enum Kind { STARTER, BIRCH, PINE, OLDWOOD, WILLOW }
 
+const WILDLIFE_DENSITY := 0.55
+
+# Scale the whole encounter cycle, preserving the time spent hunting.
+static func next_visit(duration: float, pause: float) -> float:
+	return (duration + pause) / WILDLIFE_DENSITY - duration
+
 static func name_for(kind: Kind) -> String:
 	return ["Sparrow Valley", "Birch Glens", "Pine Ridges", "Oldwood Groves", "Willow Banks"][kind]
 

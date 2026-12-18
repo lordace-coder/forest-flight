@@ -2,6 +2,7 @@ extends Node3D
 
 const Bird = preload("res://bird.gd")
 const Woods = preload("res://woodland.gd")
+const Habitats = preload("res://habitats.gd")
 const FORAGE := [Vector3(-6, 0.13, 5), Vector3(7, 0.13, -6), Vector3(-9, 0.13, -13)]
 
 var game: Node3D
@@ -45,6 +46,7 @@ func populate(woodland: Node3D) -> void:
 			insects.append(glow)
 	for i in range(16):
 		var swimmer := Node3D.new()
+		swimmer.set_meta("species", "fish")
 		add_child(swimmer)
 		var pattern := Color("aad8a7") if i % 3 else Color("e5b66e")
 		var body := Bird.ellipsoid(swimmer, Vector3.ZERO, Vector3(0.46, 0.35, 0.87), pattern)
@@ -67,7 +69,10 @@ func populate(woodland: Node3D) -> void:
 	make_prospect("sparrow", "Male", Vector3(-7.9, 0.42, 4.0))
 	make_prospect("kingfisher", "Female", Vector3(42.2, 0.47, -123.5))
 	make_prospect("kingfisher", "Male", Vector3(41, 0.47, -114))
-	for z in [-181.0, 272.0, -517.0]:
+	var pools := [-181.0, 272.0, -517.0]
+	pools.shuffle()
+	var expected := pools.size() * Habitats.WILDLIFE_DENSITY
+	for z in pools.slice(0, floori(expected + randf())):
 		var predator := Node3D.new()
 		add_child(predator)
 		predator.position = Vector3(water.river_center(z), -1.48, z)
@@ -93,6 +98,8 @@ func make_prospect(species: String, sex: String, at: Vector3) -> void:
 func seed_prospects_near(species: String, home: Vector3) -> void:
 	var index := 0
 	for sex in ["Female", "Male"]:
+		if is_instance_valid(game) and sex == game.player_sex:
+			continue
 		var at := home + Vector3(5.2 if index == 0 else -5.2, 0, 6.8 + index * 2.1)
 		if water.water_at(at):
 			at = water.bank_point(at, 2.6)
@@ -178,9 +185,17 @@ var vacancies: Array[Dictionary] = []
 var clock := 0.0
 
 func populate_flock() -> void:
-	var species := ["finch", "jay", "woodpecker", "swallow", "thrush", "raven", "owl", "falcon", "goshawk", "eagle", "kingfisher", "sparrow", "swift", "dove", "magpie", "oriole", "kestrel", "harrier"]
+	# Include the four courtship birds and the roaming hawk in the budget.
+	var songbirds := ["finch", "jay", "woodpecker", "swallow", "thrush", "raven", "kingfisher", "sparrow", "swift", "dove", "magpie", "oriole"]
+	var hunters := RAPTORS.duplicate()
+	hunters.erase("hawk")
+	songbirds.shuffle()
+	hunters.shuffle()
+	var species := songbirds.slice(0, roundi((songbirds.size() + 4) * Habitats.WILDLIFE_DENSITY) - 4)
+	species.append_array(hunters.slice(0, roundi(RAPTORS.size() * Habitats.WILDLIFE_DENSITY) - 1))
+	species.shuffle()
 	for i in range(species.size()):
-		var perch := Vector3(randf_range(-14, 14), 0, -5.0 - i * 5.8)
+		var perch := Vector3(randf_range(-14, 14), 0, -5.0 - 98.6 * i / (species.size() - 1))
 		if species[i] == "kingfisher":
 			perch = Woods.NEW_NEST
 		make_wild_bird(species[i], perch)
@@ -333,11 +348,13 @@ func find_threat(bird: Node3D, radius: float) -> Node3D:
 func hunt(bird: Node3D, state: Routine, delta: float) -> bool:
 	if not is_instance_valid(game) or not game.started or clock < state.hunt_after or bird.position.distance_squared_to(game.player.position) > 22500.0:
 		return false
-	if not is_instance_valid(state.quarry) or state.quarry.is_queued_for_deletion():
+	if not is_instance_valid(state.quarry) or state.quarry.is_queued_for_deletion() or not state.quarry.is_visible_in_tree():
 		var range_limit := 28.0
 		state.quarry = null
-		for prey: Node3D in flock + prospects:
-			if prey.get_meta("species") in RAPTORS or prey.is_queued_for_deletion():
+		for prey: Node3D in game.wildlife.prey_for(state.kind):
+			if not is_instance_valid(prey) or prey == bird or prey.is_queued_for_deletion() or not prey.is_visible_in_tree():
+				continue
+			if not preload("res://diet.gd").can_hunt(state.kind, prey) or game.wildlife.is_mobbing(prey):
 				continue
 			var gap := prey.position.distance_to(bird.position)
 			if gap < range_limit and prey.position.distance_to(bird.get_meta("perch")) < 44.0:
@@ -348,17 +365,20 @@ func hunt(bird: Node3D, state: Routine, delta: float) -> bool:
 			return false
 		state.alert = randf_range(2.1, 4.0)
 	var prey := state.quarry
-	var offset := prey.position - bird.position
+	var point := prey.position
+	if preload("res://diet.gd").kind(prey) == "fish":
+		point.y = 0.12
+	var offset := point - bird.position
 	state.alert -= delta
 	if state.alert <= 0 or offset.length() < 1.05:
-		if offset.length() < 1.05:
-			game.lose_bird(prey)
+		if offset.length() < 1.05 and game.wildlife.capture(prey):
+			game.wildlife.award_kill(bird)
 		state.quarry = null
 		state.hunt_after = clock + randf_range(18, 38)
 		state.goal = Vector3.INF
 		return false
 	var lead: Vector3 = prey.get_meta("velocity", Vector3.ZERO)
-	var aim := prey.position + lead.limit_length(13.0) * minf(offset.length() * 0.024, 0.3)
+	var aim := point + lead.limit_length(13.0) * minf(offset.length() * 0.024, 0.3)
 	move_bird(bird, aim, 21.0 if state.kind == "falcon" else 15.5, delta)
 	bird.rotation.x = clampf(offset.normalized().y, -0.85, 0.42)
 	return true
@@ -372,6 +392,12 @@ func roam(bird: Node3D, home: Vector3, delta: float) -> void:
 	bird.set_meta("velocity", (bird.position - before) / maxf(delta, 0.001))
 
 func update_routine(bird: Node3D, state: Routine, home: Vector3, delta: float) -> void:
+	if is_instance_valid(game) and game.wildlife.is_mobbing(bird):
+		return
+	if is_instance_valid(game) and game.wildlife.diverted(bird, delta):
+		state.quarry = null
+		state.hunt_after = clock + 3.0
+		return
 	var raptor := state.kind in RAPTORS
 	state.scan -= delta
 	if state.scan <= 0.0 and not raptor:

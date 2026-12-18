@@ -87,6 +87,7 @@ func make_patch(site: Vector2i) -> void:
 		if game.world.shore_gap(at) > -1.2:
 			at = game.world.bank_point(at, -1.6)
 		at.y = maxf(-0.76, game.world.bed_height(at) + 0.16)
+		patch.set_meta("species", "fish")
 		patch.position = at
 		patch.set_meta("home", at)
 		patch.set_meta("returns", depleted.get(site, 0.0))

@@ -318,6 +318,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			orbit_height = 2.9
 		elif event.physical_keycode == KEY_F and started:
 			bird_call()
+		elif event.physical_keycode == KEY_N and started and life != Life.NESTLING and not get_tree().paused:
+			family.craft.act()
 		elif event.physical_keycode == KEY_Q and started:
 			use_species_skill()
 		elif event.physical_keycode == KEY_V and started:
@@ -805,6 +807,7 @@ func begin_respawn(message: String) -> void:
 	if not carried_food.is_empty():
 		choose_food_action(1)
 	respawn_timer = 2.3
+	family.craft.clear_bundle()
 	player.hide()
 	show_message(message)
 
@@ -950,6 +953,9 @@ func bird_call() -> void:
 		return
 	call_cooldown = 1.1
 	chirp(870.0 if player_sex == "Female" else 625.0, 0.19)
+	if family.craft.raid_warning:
+		wildlife.defend_nest()
+		return
 	if life == Life.NESTLING or (life == Life.KINGFISHER and not has_fish) or (life == Life.GENERATION and generation_meals < 2):
 		return
 	if is_instance_valid(mate):
@@ -980,6 +986,8 @@ func ground_interact() -> void:
 				return
 	if family.chicks_ready and family.home.is_finite() and player.position.distance_to(family.home) < 2.5:
 		game_hud.open_generations()
+		return
+	if life != Life.NESTLING and wildlife.raid_or_steal():
 		return
 	if can_strike():
 		hunting.strike()

@@ -10,6 +10,14 @@ After fledging, press **T** or tap **Time trial** to race through seven turquois
 
 For wildlife spotting, keep an unfamiliar animal near the center of the camera within 38 metres for just over a second. Each new sighting restores some energy. Watch the wind reading on the left. Gusts drift your bird in flight and showers can reduce visibility.
 
+## Nests and hunting
+
+Land on a branch and tap **Choose nest tree** or press **N**. Use the same control near a trunk to collect a stick and back at your gold map marker to weave it in. Three deliveries make a nest. A bonded mate helps build and you need a bonded pair for eggs.
+
+Bring extra sticks to slow raiders, leaves from other branches to conceal the nest, mud from dry banks to protect it from storms and feathers from the ground near birds or nest sites to warm eggs. Heavy rain can damage an unsealed nest. Repair it with a stick or mud. During a raid, fly within 10 metres and call or tap **Guard nest**.
+
+Raptors have different diets. Eagles can skim for fish or strike hares, vipers, martens, smaller birds, kestrels and harriers. Start at least two metres above vipers and martens to avoid their counterattack. Raptors, jays, ravens and magpies can use **E** or the interaction prompt to steal a fresh catch or raid an unguarded nest. Nearby parents may repel you. Watch for groups of small birds driving predators away.
+
 ## Controls
 
 | Control | Action |

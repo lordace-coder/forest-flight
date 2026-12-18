@@ -19,6 +19,18 @@ func run() -> void:
 	root.add_child(game)
 	game.set_physics_process(false)
 	game.begin()
+	var friendly: int = game.ecology.prospects.size()
+	var hunters := 1 # The roaming hawk is separate from the flock.
+	for bird in game.ecology.flock:
+		if bird.get_meta("species") in game.ecology.RAPTORS:
+			hunters += 1
+		else:
+			friendly += 1
+	check(friendly == 9 and hunters == 4, "Unexpected starter population")
+	for sex in ["Female", "Male"]:
+		game.player_sex = sex
+		game.ecology.seed_prospects_near("jay", Woods.NEW_NEST)
+		check(is_instance_valid(game.ecology.courtship_candidate("jay", sex, Woods.NEW_NEST, 25.0)), "Missing mate for " + sex)
 	game.life = Flight.Life.FLEDGLING
 	check(game.bloom_markers().size() == 17, "Expected 17 evolution flowers")
 	for kind in game.world.evolution_blooms:
